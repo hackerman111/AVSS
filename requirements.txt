@@ -15,3 +15,4 @@ hydra-core
 black
 isort
 pre-commit
+pytest
