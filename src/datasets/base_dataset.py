@@ -1,6 +1,7 @@
 import random
 
 import numpy as np
+import torch
 import torchaudio
 from torch.utils.data import Dataset
 
@@ -43,13 +44,23 @@ class BaseDataset(Dataset):
         }
         for name in ("s1", "s2", "mix"):
             item[f"{name}_clean"] = item[name].clone()
-        if self.use_spectrogram:
-            item["spectrogram"] = self.get_spectrogram(mix)
         if self.instance_transforms is not None:
             for name, transform in self.instance_transforms.items():
                 if name == "get_spectrogram":
                     continue
-                item[name] = transform(item[name])
+                if name == "speaker_pair":
+                    speakers = transform(torch.stack((item["s1"], item["s2"])))
+                    item["s1"], item["s2"] = speakers[0], speakers[1]
+                    item["mix"] = item["s1"] + item["s2"]
+                elif name == "joint_audio":
+                    audio = transform(
+                        torch.stack((item["s1"], item["s2"], item["mix"]))
+                    )
+                    item["s1"], item["s2"], item["mix"] = audio[0], audio[1], audio[2]
+                else:
+                    item[name] = transform(item[name])
+        if self.use_spectrogram:
+            item["spectrogram"] = self.get_spectrogram(item["mix"])
         return item
 
     def __len__(self):
