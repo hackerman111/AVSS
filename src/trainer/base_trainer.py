@@ -1,11 +1,13 @@
 from abc import abstractmethod
 
+import pandas as pd
 import torch
 from numpy import inf
 from torch.nn.utils import clip_grad_norm_
 from tqdm.auto import tqdm
 
 from src.datasets.data_utils import inf_loop
+from src.metrics.complexity import profile_complexity
 from src.metrics.tracker import MetricTracker
 from src.utils.io_utils import ROOT_PATH
 
@@ -188,6 +190,88 @@ class BaseTrainer:
 
             if stop_process:  # early_stop
                 break
+
+        self._log_complexity()
+
+    def _complexity_batch(self):
+        """
+        Take a single-utterance batch to profile the model on.
+
+        The bonus of the project is measured on one mix with its video, so
+        the first item of the first evaluation batch is used: real shapes,
+        real lengths, no second description of the model inputs anywhere.
+
+        Returns:
+            batch (dict | None): batch with one item, or None if there is
+                no dataloader to take it from.
+        """
+        self.is_train = False
+        dataloaders = list(self.evaluation_dataloaders.values())
+        if not dataloaders:
+            dataloaders = [self.train_dataloader]
+
+        for dataloader in dataloaders:
+            for batch in dataloader:
+                batch = self.move_batch_to_device(batch)
+                batch = self.transform_batch(batch)
+                return {
+                    key: value[:1] if isinstance(value, (torch.Tensor, list)) else value
+                    for key, value in batch.items()
+                }
+        return None
+
+    def _log_complexity(self):
+        """
+        Measure the complexity metrics of the trained model and log them.
+
+        Runs once, after the last epoch: the numbers describe the model, not
+        the data, so there is nothing to average over epochs. Everything is
+        measured in inference mode on a single mix with its video, which is
+        what the project asks to compare between teams.
+        """
+        settings = self.cfg_trainer.get("complexity", {})
+        if not settings.get("enabled", True):
+            return
+
+        batch = self._complexity_batch()
+        if batch is None:
+            self.logger.warning("No dataloader to measure the complexity on")
+            return
+
+        audio_key = settings.get("audio_key", "mix")
+        sample_rate = settings.get("sample_rate", 16000)
+        audio_seconds = None
+        if audio_key in batch and isinstance(batch[audio_key], torch.Tensor):
+            audio_seconds = batch[audio_key].shape[-1] / sample_rate
+
+        self.model.eval()
+        result = profile_complexity(
+            self.model,
+            batch,
+            audio_seconds=audio_seconds,
+            checkpoint_path=self.checkpoint_dir / "model_best.pth",
+            n_warmup=settings.get("n_warmup", 10),
+            n_iters=settings.get("n_iters", 50),
+        )
+
+        self.logger.info("Complexity metrics:")
+        for name, value in result.items():
+            self.logger.info(f"    {name:28s}: {value}")
+        if self.device == "cpu" or str(self.device).startswith("cpu"):
+            self.logger.warning(
+                "Peak memory is not reported: it needs CUDA. Run the final "
+                "measurement on a GPU (Kaggle) for the report."
+            )
+
+        if self.writer is not None:
+            self.writer.set_step(self.epochs * self.epoch_len)
+            for name, value in result.items():
+                if isinstance(value, float):
+                    self.writer.add_scalar(f"complexity_{name}", value)
+            self.writer.add_table(
+                "complexity",
+                pd.DataFrame({"value": result.values()}, index=list(result)),
+            )
 
     def _train_epoch(self, epoch):
         """

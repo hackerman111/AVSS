@@ -1,0 +1,16 @@
+train: []
+inference:
+  - _target_: src.metrics.SISNRiMetric
+    name: "SI-SNRi"
+  - _target_: src.metrics.SISNRMetric
+    name: "SI-SNR"
+  - _target_: src.metrics.SDRiMetric
+    name: "SDRi"
+  - _target_: src.metrics.SDRMetric
+    name: "SDR"
+  - _target_: src.metrics.PESQMetric
+    name: "PESQ"
+    fs: 16000
+  - _target_: src.metrics.STOIMetric
+    name: "STOI"
+    fs: 16000
