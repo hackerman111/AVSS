@@ -79,6 +79,7 @@ class Inferencer(BaseTrainer):
             )
         else:
             self.evaluation_metrics = None
+        self.has_ground_truth = False
 
         if not skip_model_load:
             # init model
@@ -129,9 +130,14 @@ class Inferencer(BaseTrainer):
         outputs = self.model(**batch)
         batch.update(outputs)
 
-        if metrics is not None:
+        if metrics is not None and batch.get("target") is not None:
+            # without the ground truth there is nothing to compare against,
+            # and n weights each batch by its size: the last batch of a
+            # partition is usually smaller than the rest
+            self.has_ground_truth = True
+            batch_size = batch["target"].shape[0]
             for met in self.metrics["inference"]:
-                metrics.update(met.name, met(**batch))
+                metrics.update(met.name, met(**batch), n=batch_size)
 
         # Some saving logic. This is an example
         # Use if you need to save predictions on disk
@@ -173,7 +179,9 @@ class Inferencer(BaseTrainer):
         self.is_train = False
         self.model.eval()
 
-        self.evaluation_metrics.reset()
+        self.has_ground_truth = False
+        if self.evaluation_metrics is not None:
+            self.evaluation_metrics.reset()
 
         # create Save dir
         if self.save_path is not None:
@@ -192,4 +200,6 @@ class Inferencer(BaseTrainer):
                     metrics=self.evaluation_metrics,
                 )
 
+        if self.evaluation_metrics is None or not self.has_ground_truth:
+            return {}
         return self.evaluation_metrics.result()

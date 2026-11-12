@@ -1,0 +1,10 @@
+train:
+  - _target_: src.metrics.SISNRiMetric
+    name: "SI-SNRi"
+  - _target_: src.metrics.SISNRMetric
+    name: "SI-SNR"
+inference:
+  - _target_: src.metrics.SISNRiMetric
+    name: "SI-SNRi"
+  - _target_: src.metrics.SISNRMetric
+    name: "SI-SNR"

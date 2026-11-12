@@ -8,6 +8,9 @@ torch_audiomentations
 tqdm
 matplotlib
 pandas
+pesq
+pystoi
+fast-bss-eval
 wandb
 comet_ml
 hydra-core
