@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import torchaudio
+import soundfile as sf
 
 from src.datasets.base_dataset import BaseDataset
 
@@ -21,7 +21,7 @@ class AVSSDataset(BaseDataset):
             if not (s1_path.is_file() and s2_path.is_file() and video_path.is_file()):
                 continue
 
-            audio_info = torchaudio.info(str(mix_path))
+            audio_info = sf.info(str(mix_path))
             data.append(
                 {
                     "path": str(mix_path.resolve()),
@@ -30,7 +30,7 @@ class AVSSDataset(BaseDataset):
                     "mix": str(mix_path.resolve()),
                     "video": str(video_path.resolve()),
                     "text": "",
-                    "audio_len": audio_info.num_frames / audio_info.sample_rate,
+                    "audio_len": audio_info.frames / audio_info.samplerate,
                 }
             )
 

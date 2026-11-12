@@ -1,6 +1,7 @@
 import random
 
 import numpy as np
+import soundfile as sf
 import torch
 import torchaudio
 from torch.utils.data import Dataset
@@ -67,7 +68,8 @@ class BaseDataset(Dataset):
         return len(self._index)
 
     def load_audio(self, path):
-        audio, sample_rate = torchaudio.load(path)
+        audio, sample_rate = sf.read(path, dtype="float32", always_2d=True)
+        audio = torch.from_numpy(audio.T.copy())
         audio = audio[:1]
         if sample_rate != self.target_sr:
             audio = torchaudio.functional.resample(audio, sample_rate, self.target_sr)
