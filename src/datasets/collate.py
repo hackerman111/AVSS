@@ -1,4 +1,4 @@
-import torch
+from torch.utils.data import default_collate
 
 
 def collate_fn(dataset_items: list[dict]):
@@ -13,5 +13,4 @@ def collate_fn(dataset_items: list[dict]):
         result_batch (dict[Tensor]): dict, containing batch-version
             of the tensors.
     """
-
-    pass  # TODO
+    return default_collate(dataset_items)

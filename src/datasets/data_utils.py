@@ -68,9 +68,7 @@ def get_dataloaders(config, text_encoder, device):
     dataloaders = {}
     for dataset_partition in config.datasets.keys():
         # dataset partition init
-        dataset = instantiate(
-            config.datasets[dataset_partition], text_encoder=text_encoder
-        )  # instance transforms are defined inside
+        dataset = instantiate(config.datasets[dataset_partition])
 
         assert config.dataloader.batch_size <= len(dataset), (
             f"The batch size ({config.dataloader.batch_size}) cannot "
