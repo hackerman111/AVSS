@@ -17,6 +17,7 @@ class Trainer(BaseTrainer):
 
         all_losses = self.criterion(**batch)
         batch.update(all_losses)
+        batch = self.prepare_avss_batch(batch)
 
         if self.is_train:
             batch["loss"].backward()

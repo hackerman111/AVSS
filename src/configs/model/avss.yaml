@@ -1,0 +1,5 @@
+defaults:
+  - /video_encoder@video_encoder: video_encoder
+  - _self_
+
+_target_: src.model.avss_model.AVSSModel

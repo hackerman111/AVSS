@@ -20,7 +20,6 @@ class Inferencer(BaseTrainer):
         config,
         device,
         dataloaders,
-        text_encoder,
         save_path,
         metrics=None,
         batch_transforms=None,
@@ -35,7 +34,6 @@ class Inferencer(BaseTrainer):
             device (str): device for tensors and model.
             dataloaders (dict[DataLoader]): dataloaders for different
                 sets of data.
-            text_encoder (CTCTextEncoder): text encoder.
             save_path (str): path to save model predictions and other
                 information.
             metrics (dict): dict with the definition of metrics for
@@ -61,14 +59,13 @@ class Inferencer(BaseTrainer):
         self.model = model
         self.batch_transforms = batch_transforms
 
-        self.text_encoder = text_encoder
-
         # define dataloaders
         self.evaluation_dataloaders = {k: v for k, v in dataloaders.items()}
 
         # path definition
 
         self.save_path = save_path
+        self.output_offset = 0
 
         # define metrics
         self.metrics = metrics
@@ -121,14 +118,12 @@ class Inferencer(BaseTrainer):
                 the dataloader (possibly transformed via batch transform)
                 and model outputs.
         """
-        # TODO change inference logic so it suits ASR assignment
-        # and task pipeline
-
         batch = self.move_batch_to_device(batch)
         batch = self.transform_batch(batch)  # transform batch on device -- faster
 
         outputs = self.model(**batch)
         batch.update(outputs)
+        batch = self.prepare_avss_batch(batch)
 
         if metrics is not None and batch.get("target") is not None:
             # without the ground truth there is nothing to compare against,
@@ -139,29 +134,22 @@ class Inferencer(BaseTrainer):
             for met in self.metrics["inference"]:
                 metrics.update(met.name, met(**batch), n=batch_size)
 
-        # Some saving logic. This is an example
-        # Use if you need to save predictions on disk
-
-        batch_size = batch["logits"].shape[0]
-        current_id = batch_idx * batch_size
+        batch_size = batch["estimate"].shape[0]
+        current_id = self.output_offset
 
         for i in range(batch_size):
-            # clone because of
-            # https://github.com/pytorch/pytorch/issues/1995
-            logits = batch["logits"][i].clone()
-            label = batch["labels"][i].clone()
-            pred_label = logits.argmax(dim=-1)
-
             output_id = current_id + i
-
-            output = {
-                "pred_label": pred_label,
-                "label": label,
-            }
+            output = {"estimate": batch["estimate"][i].detach().cpu()}
+            if "target" in batch:
+                output["target"] = batch["target"][i].detach().cpu()
+            if "mix" in batch:
+                output["mix"] = batch["mix"][i].detach().cpu()
 
             if self.save_path is not None:
                 # you can use safetensors or other lib here
                 torch.save(output, self.save_path / part / f"output_{output_id}.pth")
+
+        self.output_offset += batch_size
 
         return batch
 
@@ -180,6 +168,7 @@ class Inferencer(BaseTrainer):
         self.model.eval()
 
         self.has_ground_truth = False
+        self.output_offset = 0
         if self.evaluation_metrics is not None:
             self.evaluation_metrics.reset()
 
