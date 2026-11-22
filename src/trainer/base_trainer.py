@@ -24,7 +24,6 @@ class BaseTrainer:
         metrics,
         optimizer,
         lr_scheduler,
-        text_encoder,
         config,
         device,
         dataloaders,
@@ -74,7 +73,6 @@ class BaseTrainer:
         self.criterion = criterion
         self.optimizer = optimizer
         self.lr_scheduler = lr_scheduler
-        self.text_encoder = text_encoder
         self.batch_transforms = batch_transforms
 
         # define dataloaders
@@ -414,8 +412,8 @@ class BaseTrainer:
 
             if not_improved_count >= self.early_stop:
                 self.logger.info(
-                    "Validation performance didn't improve for {} epochs. "
-                    "Training stops.".format(self.early_stop)
+                    f"Validation performance didn't improve for {self.early_stop} epochs. "
+                    "Training stops."
                 )
                 stop_process = True
         return best, stop_process, not_improved_count
@@ -433,6 +431,13 @@ class BaseTrainer:
         """
         for tensor_for_device in self.cfg_trainer.device_tensors:
             batch[tensor_for_device] = batch[tensor_for_device].to(self.device)
+        return batch
+
+    @staticmethod
+    def prepare_avss_batch(batch):
+        batch["estimate"] = torch.cat((batch["predict1"], batch["predict2"]), dim=1)
+        if "s1" in batch and "s2" in batch:
+            batch["target"] = torch.cat((batch["s1"], batch["s2"]), dim=1)
         return batch
 
     def transform_batch(self, batch):
