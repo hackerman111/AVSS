@@ -1,0 +1,15 @@
+# Full metric set (SI-SNRi, SDRi, PESQ, STOI) on `val`, which carries targets.
+# The `test` partition ships mixtures only and the Inferencer then skips the
+# metrics silently.
+#
+#   python inference.py datasets=val_eval \
+#       inferencer.from_pretrained=saved/<run>/model_best.pth
+#
+# PESQ and STOI run on the CPU one utterance at a time; add
+# +datasets.val.limit=500 for a quick check.
+val:
+  _target_: src.datasets.AVSSDataset
+  dataset_dir: ${oc.env:AVSS_DATASET_DIR,${hydra:runtime.cwd}/dla_dataset}
+  part: "val"
+  modality: ${modality.name}
+  instance_transforms: ${transforms.instance_transforms.inference}

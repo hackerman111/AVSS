@@ -3,12 +3,12 @@ train:
   dataset_dir: ${oc.env:AVSS_DATASET_DIR,${hydra:runtime.cwd}/dla_dataset}
   part: "train"
   modality: ${modality.name}
-  limit: 10
+  limit: 8
   instance_transforms: ${transforms.instance_transforms.train}
 val:
   _target_: src.datasets.AVSSDataset
   dataset_dir: ${oc.env:AVSS_DATASET_DIR,${hydra:runtime.cwd}/dla_dataset}
-  part: "val"
+  part: "train"
   modality: ${modality.name}
-  limit: 10
+  limit: 8
   instance_transforms: ${transforms.instance_transforms.inference}

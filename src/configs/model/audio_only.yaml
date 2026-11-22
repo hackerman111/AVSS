@@ -1,2 +1,8 @@
+defaults:
+  - /separator@separator: dprnn
+  - _self_
+
 _target_: src.model.avss_model.AVSSModel
-video_encoder: null
+n_filters: 64 # encoder filters N
+kernel_size: 32 # encoder window W in samples, hop = W / 2 (2 ms at 16 kHz)
+n_src: 2

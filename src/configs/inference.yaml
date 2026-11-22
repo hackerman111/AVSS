@@ -1,5 +1,5 @@
 defaults:
-  - modality: avss
+  - modality: audio_only
   - model: ${modality}
   - metrics: avss_eval
   - datasets: example_eval # we do not want to run inference on training data

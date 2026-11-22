@@ -9,4 +9,5 @@ val:
   dataset_dir: ${oc.env:AVSS_DATASET_DIR,${hydra:runtime.cwd}/dla_dataset}
   part: "val"
   modality: ${modality.name}
+  limit: 1000
   instance_transforms: ${transforms.instance_transforms.inference}

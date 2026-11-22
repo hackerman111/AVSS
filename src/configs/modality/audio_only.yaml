@@ -1,3 +1,3 @@
 name: audio_only
 train_device_tensors: [mix, s1, s2]
-inference_device_tensors: [mix]
+inference_device_tensors: [mix, s1, s2]

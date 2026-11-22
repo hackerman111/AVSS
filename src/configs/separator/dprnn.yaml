@@ -1,0 +1,7 @@
+_target_: src.model.dprnn.DPRNNSeparator
+in_channels: 64
+feat_dim: 64
+hidden_size: 128
+n_blocks: 6
+n_src: 2
+chunk_size: 64

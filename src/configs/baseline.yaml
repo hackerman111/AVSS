@@ -1,34 +1,32 @@
 defaults:
-  - modality: avss
+  - modality: audio_only
   - model: ${modality}
-  - writer: wandb
+  - writer: cometml
   - metrics: avss
   - datasets: example
   - dataloader: example
   - transforms: avss
   - _self_
 optimizer:
-  _target_: torch.optim.AdamW
-  lr: 3e-4
+  _target_: torch.optim.Adam
+  lr: 1e-3
 lr_scheduler:
-  _target_: torch.optim.lr_scheduler.OneCycleLR
-  max_lr: 1e-2
-  pct_start: 0.1
-  steps_per_epoch: ${trainer.epoch_len}
-  epochs: ${trainer.n_epochs}
-  anneal_strategy: cos
+  _target_: torch.optim.lr_scheduler.StepLR
+  step_size: 2500
+  gamma: 0.98
 loss_function:
   _target_: src.loss.SiSNRWrapper
 trainer:
   log_step: 50
-  n_epochs: 50
-  epoch_len: 200
+  n_epochs: 100
+  epoch_len: 1250
+  max_grad_norm: 5
   device_tensors: ${modality.train_device_tensors}
-  resume_from: null # null or path to the checkpoint dir with *.pth and config.yaml
-  device: auto # device name or "auto"
-  override: False # if True, will override the previous run with the same name
-  monitor: "max val_SI-SNRi" # "off" or "max/min metric_name", i.e. our goal is to maximize/minimize metric
-  save_period: 5 # checkpoint each save_period epochs in addition to the best epoch
-  early_stop: ${trainer.n_epochs} # epochs for early stopping
+  resume_from: null
+  device: auto
+  override: False
+  monitor: "max val_SI-SNRi"
+  save_period: 5
+  early_stop: 10
   save_dir: "saved"
   seed: 1
