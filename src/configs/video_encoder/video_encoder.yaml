@@ -1,0 +1,3 @@
+_target_: src.model.video_encoder.VideoEncoder
+# Visual resnet18_mstcn_video checkpoint from the Lipreading Model Zoo.
+checkpoint_path: ${oc.env:AVSS_VIDEO_CHECKPOINT,video_encoder_model/resnet18_mstcn_video.pth}

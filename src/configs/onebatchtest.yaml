@@ -1,0 +1,42 @@
+# Trains and validates on the same 8 mixtures with augmentations off: a
+# healthy pipeline memorizes them within a few hundred steps, run:
+#   python train.py --config-name=onebatchtest
+defaults:
+  - modality: audio_only
+  - model: ${modality}
+  - writer: cometml
+  - metrics: avss
+  - datasets: onebatchtest
+  - dataloader: example
+  - transforms: no_augs
+  - _self_
+dataloader:
+  batch_size: 8
+  num_workers: 0
+optimizer:
+  _target_: torch.optim.Adam
+  lr: 1e-3
+lr_scheduler:
+  _target_: torch.optim.lr_scheduler.StepLR
+  step_size: 40
+  gamma: 0.98
+loss_function:
+  _target_: src.loss.SiSNRWrapper
+writer:
+  run_name: "onebatchtest"
+trainer:
+  log_step: 5
+  n_epochs: 50
+  epoch_len: 20
+  max_grad_norm: 5
+  device_tensors: ${modality.train_device_tensors}
+  resume_from: null
+  device: auto
+  override: True
+  monitor: "max val_SI-SNRi"
+  save_period: 50
+  early_stop: ${trainer.n_epochs} # never stop early, we want the full curve
+  complexity:
+    enabled: False
+  save_dir: "saved"
+  seed: 1

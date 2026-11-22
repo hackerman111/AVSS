@@ -1,0 +1,11 @@
+defaults:
+  - instance_transforms@instance_transforms.train.speaker_pair: random_speaker_mixing
+  - instance_transforms@instance_transforms.train.joint_audio: random_peak_normalize
+  - instance_transforms@instance_transforms.train.mix: random_snr
+  - _self_
+
+batch_transforms:
+  train: null
+  inference: null
+instance_transforms:
+  inference: {}
