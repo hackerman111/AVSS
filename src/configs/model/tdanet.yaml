@@ -1,0 +1,11 @@
+_target_: src.model.avss_model.AVSSModel
+n_filters: 64
+kernel_size: 64
+n_src: 2
+separator:
+  _target_: src.model.tdanet.TDANetSeparator
+  in_channels: ${model.n_filters}
+  n_src: ${model.n_src}
+  channels: 128
+  num_downsamples: 4
+  num_blocks: 8
