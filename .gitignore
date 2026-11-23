@@ -107,7 +107,10 @@ saved/
 wandb/
 .cometml-runs/
 outputs/
+multirun/
 dla_dataset/
+dataset.tar.zst
+video_encoder_model/
 
 # editor, os cache directory
 .vscode/
