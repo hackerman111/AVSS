@@ -108,6 +108,7 @@ wandb/
 .cometml-runs/
 outputs/
 dla_dataset/
+dataset.tar.zst
 
 # editor, os cache directory
 .vscode/
