@@ -1,0 +1,69 @@
+defaults:
+  - modality: audio_only
+  - model: tdanet
+  - writer: wandb
+  - metrics: avss
+  - datasets: example
+  - dataloader: example
+  - transforms: no_augs
+  - _self_
+
+model:
+  encoder_chan: 512
+  bottle_chan: 128
+  hid_chan: 512
+  kern_size: 32
+  depth: 4
+  heads: 8
+  num_rep: 16
+  dropout: 0.1
+  checkpoint_blocks: true
+
+datasets:
+  val:
+    limit: null
+
+dataloader:
+  batch_size: 8
+  num_workers: 6
+  pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 2
+
+optimizer:
+  _target_: torch.optim.Adam
+  lr: 1e-3
+  fused: true
+
+lr_scheduler:
+  _target_: torch.optim.lr_scheduler.ReduceLROnPlateau
+  mode: min
+  factor: 0.5
+  patience: 14
+  threshold: 0.0
+
+loss_function:
+  _target_: src.loss.SiSNRWrapper
+
+writer:
+  run_name: tdanet-classic-2ms-l4
+  mode: disabled
+
+trainer:
+  compile: true
+  log_step: 200
+  n_epochs: 500
+  epoch_len: null
+  max_grad_norm: 5
+  device_tensors: ${modality.train_device_tensors}
+  device: cuda
+  resume_from: null
+  override: false
+  monitor: "min val_loss"
+  save_period: 5
+  early_stop: 30
+  save_dir: saved
+  seed: 1
+  skip_oom: false
+  complexity:
+    enabled: false

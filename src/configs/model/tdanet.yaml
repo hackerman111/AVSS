@@ -1,0 +1,11 @@
+_target_: src.model.TDA_architecture.TDAnet.tdanet.TDANet
+encoder_chan: 64
+bottle_chan: 64
+hid_chan: 128
+num_speak: 2
+kern_size: 64
+depth: 4
+heads: 4
+num_rep: 8
+trans_layers: 1
+dropout: 0.1
