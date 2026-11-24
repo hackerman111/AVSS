@@ -96,9 +96,11 @@ class BaseDataset(Dataset):
         return len(self._index)
 
     def load_audio(self, path):
-        audio, sample_rate = sf.read(path, dtype="float32", always_2d=True)
-        audio = torch.from_numpy(audio.T.copy())
-        audio = audio[:1]
+        audio, sample_rate = sf.read(path, dtype="float32", always_2d=False)
+        if audio.ndim == 1:
+            audio = torch.from_numpy(audio).unsqueeze(0)
+        else:
+            audio = torch.from_numpy(audio[:, 0].copy()).unsqueeze(0)
         if sample_rate != self.target_sr:
             audio = torchaudio.functional.resample(audio, sample_rate, self.target_sr)
         return audio

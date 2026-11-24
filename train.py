@@ -26,20 +26,20 @@ def main(config):
     project_config = OmegaConf.to_container(config, resolve=True)
     logger = setup_saving_and_logging(config)
     writer = instantiate(config.writer, logger, project_config, _recursive_=False)
+    torch.backends.cudnn.benchmark = True
 
     if config.trainer.device == "auto":
         device = "cuda" if torch.cuda.is_available() else "cpu"
     else:
         device = config.trainer.device
 
-    # setup text_encoder
-
     # setup data_loader instances
     # batch_transforms should be put on device
     dataloaders, batch_transforms = get_dataloaders(config, device)
 
     # build model architecture, then print to console
-    model = instantiate(config.model).to(device)
+    model = torch.compile(instantiate(config.model))
+    model = model.to(device)
     logger.info(model)
 
     # get function handles of loss and metrics

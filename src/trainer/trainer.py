@@ -1,3 +1,4 @@
+import torch
 from torch.optim.lr_scheduler import ReduceLROnPlateau
 
 from src.metrics.tracker import MetricTracker
@@ -9,34 +10,40 @@ class Trainer(BaseTrainer):
         batch = self.move_batch_to_device(batch)
         batch = self.transform_batch(batch)
 
-        metric_funcs = self.metrics["inference"]
+        metric_funcs = (
+            self.metrics["train"] if self.is_train else self.metrics["inference"]
+        )
         if self.is_train:
-            metric_funcs = self.metrics["train"]
-            self.optimizer.zero_grad()
+            self.optimizer.zero_grad(set_to_none=True)
 
-        outputs = self.model(**batch)
-        batch.update(outputs)
+        can_amp = self.device != "cpu" and str(self.device)[:4] == "cuda"
 
-        all_losses = self.criterion(**batch)
-        batch.update(all_losses)
-        batch = self.prepare_avss_batch(batch)
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=can_amp):
+            outputs = self.model(**batch)
+            batch.update(outputs)
+            all_losses = self.criterion(**batch)
+            batch.update(all_losses)
 
         if self.is_train:
             batch["loss"].backward()
-            self._clip_grad_norm()
+            grad_norm = self._clip_grad_norm()
             self.optimizer.step()
             if self.lr_scheduler is not None and not isinstance(
                 self.lr_scheduler, ReduceLROnPlateau
             ):
                 self.lr_scheduler.step()
+            if grad_norm is not None:
+                batch["grad_norm"] = grad_norm
 
-        # update metrics for each loss (in case of multiple losses)
+        with torch.no_grad():
+            batch = self.prepare_avss_batch(batch)
+            batch_size = batch["target"].shape[0]
+            for met in metric_funcs:
+                metrics.update(met.name, met(**batch), n=batch_size)
+
         for loss_name in self.config.writer.loss_names:
-            metrics.update(loss_name, batch[loss_name].item())
+            metrics.update(loss_name, batch[loss_name].detach().item())
 
-        batch_size = batch["target"].shape[0]
-        for met in metric_funcs:
-            metrics.update(met.name, met(**batch), n=batch_size)
         return batch
 
     def _evaluation_epoch(self, epoch, part, dataloader):

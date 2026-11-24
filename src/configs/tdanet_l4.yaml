@@ -9,7 +9,7 @@ defaults:
   - _self_
 
 model:
-  encoder_chan: 33
+  encoder_chan: 32
   bottle_chan: 128
   hid_chan: 512
   kern_size: 64
@@ -23,12 +23,16 @@ datasets:
     limit: null
 
 dataloader:
-  batch_size: 1
-  num_workers: 2
+  batch_size: 8
+  num_workers: 6
+  pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 2
 
 optimizer:
   _target_: torch.optim.Adam
   lr: 1e-3
+  fused: true
 
 lr_scheduler:
   _target_: torch.optim.lr_scheduler.ReduceLROnPlateau

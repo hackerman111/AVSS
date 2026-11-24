@@ -1,9 +1,7 @@
-from src.model.baseline_model import BaselineModel
 from src.model.video_encoder import VideoEncoder
 
 __all__ = [
     "AVSSModel",
-    "BaselineModel",
     "VideoEncoder",
 ]
 

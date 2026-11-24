@@ -1,3 +1,5 @@
+import json
+import os
 from pathlib import Path
 
 import soundfile as sf
@@ -6,79 +8,68 @@ from src.datasets.base_dataset import BaseDataset
 
 
 class AVSSDataset(BaseDataset):
-    def __init__(self, dataset_dir, part="train", modality="avss", *args, **kwargs):
-        if part != "test":
-            dataset_dir = Path(dataset_dir)
-            s1_dir = dataset_dir / "audio" / part / "s1"
-            s2_dir = dataset_dir / "audio" / part / "s2"
-            mix_dir = dataset_dir / "audio" / part / "mix"
-            video_dir = dataset_dir / "mouths"
+    def __init__(
+        self,
+        dataset_dir,
+        part="train",
+        modality="avss",
+        video_ext="npz",
+        use_manifest_cache=True,
+        *args,
+        **kwargs,
+    ):
+        dataset_dir = Path(dataset_dir).resolve()
+        need_audio_len = kwargs.get("max_audio_length") is not None
+        manifest_path = (
+            dataset_dir
+            / f".manifest_{part}_{modality}_{video_ext}_{'len' if need_audio_len else 'nolen'}.json"
+        )
 
-            data = []
-            for mix_path in sorted(mix_dir.glob("*.wav")):
-                s1_path = s1_dir / mix_path.name
-                s2_path = s2_dir / mix_path.name
-
-                audio_info = sf.info(str(mix_path))
-                if modality != "audio_only":
-                    first_speaker_id = mix_path.stem.split("_", maxsplit=1)[0]
-                    video_path = video_dir / f"{first_speaker_id}.npz"
-                    if not (
-                        s1_path.is_file()
-                        and s2_path.is_file()
-                        and video_path.is_file()
-                    ):
-                        continue
-                    data.append(
-                        {
-                            "path": str(mix_path.resolve()),
-                            "s1": str(s1_path.resolve()),
-                            "s2": str(s2_path.resolve()),
-                            "mix": str(mix_path.resolve()),
-                            "video": str(video_path.resolve()),
-                            "audio_len": audio_info.frames / audio_info.samplerate,
-                        }
-                    )
-                else:
-                    if not (s1_path.is_file() and s2_path.is_file()):
-                        continue
-                    data.append(
-                        {
-                            "path": str(mix_path.resolve()),
-                            "s1": str(s1_path.resolve()),
-                            "s2": str(s2_path.resolve()),
-                            "mix": str(mix_path.resolve()),
-                            "audio_len": audio_info.frames / audio_info.samplerate,
-                        }
-                    )
+        if use_manifest_cache and manifest_path.is_file():
+            data = json.loads(manifest_path.read_text())
         else:
-            dataset_dir = Path(dataset_dir)
             mix_dir = dataset_dir / "audio" / part / "mix"
             video_dir = dataset_dir / "mouths"
+            video_files = (
+                set(os.listdir(video_dir))
+                if modality != "audio_only" and video_dir.is_dir()
+                else set()
+            )
+            if part != "test":
+                s1_dir = dataset_dir / "audio" / part / "s1"
+                s2_dir = dataset_dir / "audio" / part / "s2"
+                s1_files = set(os.listdir(s1_dir)) if s1_dir.is_dir() else set()
+                s2_files = set(os.listdir(s2_dir)) if s2_dir.is_dir() else set()
 
             data = []
-            for mix_path in sorted(mix_dir.glob("*.wav")):
-                audio_info = sf.info(str(mix_path))
+            for name in sorted(os.listdir(mix_dir)):
+                if not name.endswith(".wav"):
+                    continue
+                if part != "test" and (name not in s1_files or name not in s2_files):
+                    continue
+
+                mix_path = str(mix_dir / name)
+                rec = {"path": mix_path, "mix": mix_path}
+
                 if modality != "audio_only":
-                    first_speaker_id = mix_path.stem.split("_", maxsplit=1)[0]
-                    video_path = video_dir / f"{first_speaker_id}.npz"
-                    if not (video_path.is_file()):
+                    stem = os.path.splitext(name)[0]
+                    first_speaker_id = stem.split("_", maxsplit=1)[0]
+                    vid_name = f"{first_speaker_id}.{video_ext}"
+                    if vid_name not in video_files:
                         continue
-                    data.append(
-                        {
-                            "path": str(mix_path.resolve()),
-                            "mix": str(mix_path.resolve()),
-                            "video": str(video_path.resolve()),
-                            "audio_len": audio_info.frames / audio_info.samplerate,
-                        }
-                    )
-                else:
-                    data.append(
-                        {
-                            "path": str(mix_path.resolve()),
-                            "mix": str(mix_path.resolve()),
-                            "audio_len": audio_info.frames / audio_info.samplerate,
-                        }
-                    )
+                    rec["video"] = str(video_dir / vid_name)
+
+                if part != "test":
+                    rec["s1"] = str(s1_dir / name)
+                    rec["s2"] = str(s2_dir / name)
+
+                if need_audio_len:
+                    info = sf.info(mix_path)
+                    rec["audio_len"] = info.frames / info.samplerate
+
+                data.append(rec)
+
+            if use_manifest_cache:
+                manifest_path.write_text(json.dumps(data))
 
         super().__init__(data, *args, **kwargs)
