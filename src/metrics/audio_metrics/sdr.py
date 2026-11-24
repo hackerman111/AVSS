@@ -1,7 +1,6 @@
 from typing import Optional
 
 import torch
-from fast_bss_eval import bss_eval_sources
 
 from src.metrics.audio_metrics.base import BaseAudioMetric
 
@@ -16,12 +15,15 @@ class SDRMetric(BaseAudioMetric):
         **kwargs,
     ):
         super().__init__(name=name, **kwargs)
+        from fast_bss_eval import bss_eval_sources
+
+        self._bss_eval_sources = bss_eval_sources
         self.filter_length = filter_length
         self.clamp_db = clamp_db
         self.load_diag = load_diag
 
     def score(self, estimate: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-        outputs = bss_eval_sources(
+        outputs = self._bss_eval_sources(
             target.float(),
             estimate.float(),
             compute_permutation=False,

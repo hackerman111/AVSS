@@ -10,9 +10,8 @@ class RandomPeakNormalize(nn.Module):
         self.eps = eps
 
     def __call__(self, data: Tensor) -> Tensor:
-        peak = data.abs().max()
-        target_peak = torch.empty((), device=peak.device).uniform_(
-            self.peak_min, self.peak_max
-        )
+        reduce_dims = (0, -2, -1) if data.ndim >= 3 else tuple(range(data.ndim))
+        peak = data.abs().amax(dim=reduce_dims, keepdim=True)
+        target_peak = torch.empty_like(peak).uniform_(self.peak_min, self.peak_max)
         gain = target_peak / (peak + self.eps)
         return data * gain

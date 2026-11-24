@@ -43,7 +43,6 @@ class BaseTrainer:
             optimizer (Optimizer): optimizer for the model.
             lr_scheduler (LRScheduler): learning rate scheduler for the
                 optimizer.
-            text_encoder (CTCTextEncoder): text encoder.
             config (DictConfig): experiment config containing training config.
             device (str): device for tensors and model.
             dataloaders (dict[DataLoader]): dataloaders for different
@@ -65,7 +64,6 @@ class BaseTrainer:
 
         self.device = device
         self.skip_oom = skip_oom
-
         self.logger = logger
         self.log_step = config.trainer.get("log_step", 50)
 
@@ -268,7 +266,12 @@ class BaseTrainer:
                     self.writer.add_scalar(f"complexity_{name}", value)
             self.writer.add_table(
                 "complexity",
-                pd.DataFrame({"value": result.values()}, index=list(result)),
+                pd.DataFrame(
+                    {
+                        "metric": list(result),
+                        "value": [str(value) for value in result.values()],
+                    }
+                ),
             )
 
     def _train_epoch(self, epoch):
@@ -298,15 +301,16 @@ class BaseTrainer:
             except torch.cuda.OutOfMemoryError as e:
                 if self.skip_oom:
                     self.logger.warning("OOM on batch. Skipping batch.")
+                    self.optimizer.zero_grad(set_to_none=True)
                     torch.cuda.empty_cache()  # free some memory
+
                     continue
                 else:
                     raise e
 
-            self.train_metrics.update("grad_norm", self._get_grad_norm())
-
             # log current results
             if batch_idx % self.log_step == 0:
+                self.train_metrics.update("grad_norm", self._get_grad_norm())
                 self.writer.set_step((epoch - 1) * self.epoch_len + batch_idx)
                 self.logger.debug(
                     "Train Epoch: {} {} Loss: {:.6f}".format(
@@ -314,7 +318,7 @@ class BaseTrainer:
                     )
                 )
                 self.writer.add_scalar(
-                    "learning rate", self.lr_scheduler.get_last_lr()[0]
+                    "learning rate", self.optimizer.param_groups[0]["lr"]
                 )
                 self._log_scalars(self.train_metrics)
                 self._log_batch(batch_idx, batch)
@@ -326,6 +330,7 @@ class BaseTrainer:
                 break
 
         logs = last_train_metrics
+        del batch
 
         # Run val/test
         for part, dataloader in self.evaluation_dataloaders.items():
@@ -431,7 +436,9 @@ class BaseTrainer:
         """
         for tensor_for_device in self.cfg_trainer.device_tensors:
             if tensor_for_device in batch:
-                batch[tensor_for_device] = batch[tensor_for_device].to(self.device)
+                batch[tensor_for_device] = batch[tensor_for_device].to(
+                    self.device, non_blocking=True
+                )
         return batch
 
     @staticmethod
@@ -458,12 +465,32 @@ class BaseTrainer:
         """
         # do batch transforms on device
         transform_type = "train" if self.is_train else "inference"
-        transforms = self.batch_transforms.get(transform_type)
+        transforms = (
+            self.batch_transforms.get(transform_type)
+            if self.batch_transforms is not None
+            else None
+        )
         if transforms is not None:
-            for transform_name in transforms.keys():
-                batch[transform_name] = transforms[transform_name](
-                    batch[transform_name]
-                )
+            for transform_name, transform in transforms.items():
+                if transform_name == "speaker_pair":
+                    if "s1" not in batch or "s2" not in batch:
+                        continue
+                    speakers = transform(torch.stack((batch["s1"], batch["s2"])))
+                    batch["s1"], batch["s2"] = speakers[0], speakers[1]
+                    batch["mix"] = batch["s1"] + batch["s2"]
+                elif transform_name == "joint_audio":
+                    if "s1" not in batch or "s2" not in batch or "mix" not in batch:
+                        continue
+                    audio = transform(
+                        torch.stack((batch["s1"], batch["s2"], batch["mix"]))
+                    )
+                    batch["s1"], batch["s2"], batch["mix"] = (
+                        audio[0],
+                        audio[1],
+                        audio[2],
+                    )
+                elif transform_name in batch:
+                    batch[transform_name] = transform(batch[transform_name])
         return batch
 
     def _clip_grad_norm(self):
@@ -472,9 +499,10 @@ class BaseTrainer:
         config.trainer.max_grad_norm
         """
         if self.config["trainer"].get("max_grad_norm", None) is not None:
-            clip_grad_norm_(
+            return clip_grad_norm_(
                 self.model.parameters(), self.config["trainer"]["max_grad_norm"]
             )
+        return None
 
     @torch.no_grad()
     def _get_grad_norm(self, norm_type=2):

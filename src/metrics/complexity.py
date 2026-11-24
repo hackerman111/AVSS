@@ -2,8 +2,9 @@ import gc
 import os
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Optional
 
 import torch
 from torch import nn
@@ -12,7 +13,7 @@ from torch.utils.flop_counter import FlopCounterMode
 BYTES_IN_MB = 1024**2
 
 
-def count_parameters(model: nn.Module) -> Dict[str, float]:
+def count_parameters(model: nn.Module) -> dict[str, float]:
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     frozen = sum(p.numel() for p in model.parameters() if not p.requires_grad)
     return {
@@ -25,7 +26,7 @@ def count_parameters(model: nn.Module) -> Dict[str, float]:
 def model_disk_size(
     model: nn.Module,
     checkpoint_path: Optional[str] = None,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     result = {}
     with tempfile.TemporaryDirectory() as tmp_dir:
         path = Path(tmp_dir) / "state_dict.pth"
@@ -36,7 +37,7 @@ def model_disk_size(
     return result
 
 
-def count_macs(model: nn.Module, batch: Dict[str, Any]) -> Dict[str, float]:
+def count_macs(model: nn.Module, batch: dict[str, Any]) -> dict[str, float]:
     was_training = model.training
     model.eval()
     counter = FlopCounterMode(display=False)
@@ -46,7 +47,7 @@ def count_macs(model: nn.Module, batch: Dict[str, Any]) -> Dict[str, float]:
     return {"macs_g": float(counter.get_total_flops()) / 2 / 1e9}
 
 
-def inference_memory(model: nn.Module, batch: Dict[str, Any]) -> Dict[str, float]:
+def inference_memory(model: nn.Module, batch: dict[str, Any]) -> dict[str, float]:
     device = _model_device(model)
     if device.type != "cuda":
         return {}
@@ -70,10 +71,10 @@ def inference_memory(model: nn.Module, batch: Dict[str, Any]) -> Dict[str, float
 
 def step_time(
     model: nn.Module,
-    batch: Dict[str, Any],
+    batch: dict[str, Any],
     n_warmup: int = 10,
     n_iters: int = 50,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     device = _model_device(model)
     was_training = model.training
     model.eval()
@@ -84,12 +85,12 @@ def step_time(
 
 def profile_complexity(
     model: nn.Module,
-    batch: Dict[str, Any],
+    batch: dict[str, Any],
     audio_seconds: Optional[float] = None,
     checkpoint_path: Optional[str] = None,
     n_warmup: int = 10,
     n_iters: int = 50,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     batch_size = _batch_size(batch)
     assert batch_size == 1, (
         f"the complexity metrics are defined for a single mix with its video, "
@@ -98,7 +99,7 @@ def profile_complexity(
     )
 
     device = _model_device(model)
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         "device": str(device),
         "device_name": (
             torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
@@ -124,7 +125,7 @@ def profile_complexity(
     return result
 
 
-def _batch_size(batch: Dict[str, Any]) -> int:
+def _batch_size(batch: dict[str, Any]) -> int:
     for value in batch.values():
         if isinstance(value, torch.Tensor):
             return value.shape[0]
@@ -137,7 +138,7 @@ def _model_device(model: nn.Module) -> torch.device:
     return torch.device("cpu")
 
 
-def _inference(model: nn.Module, batch: Dict[str, Any]) -> None:
+def _inference(model: nn.Module, batch: dict[str, Any]) -> None:
     with torch.no_grad():
         model(**batch)
 
@@ -147,7 +148,7 @@ def _measure_time(
     device: torch.device,
     n_warmup: int,
     n_iters: int,
-) -> Dict[str, float]:
+) -> dict[str, float]:
     for _ in range(n_warmup):
         run()
     if device.type == "cuda":

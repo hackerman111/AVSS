@@ -11,11 +11,11 @@ class RandomSNR(nn.Module):
 
     def __call__(self, data: Tensor) -> Tensor:
         noise = torch.randn_like(data)
-        snr_db = torch.empty((), device=data.device).uniform_(
-            self.snr_min_db, self.snr_max_db
-        )
+        reduce_dims = (-2, -1) if data.ndim >= 2 else (-1,)
+        sig_pow = data.square().sum(dim=reduce_dims, keepdim=True)
+        noise_pow = noise.square().sum(dim=reduce_dims, keepdim=True)
+        snr_db = torch.empty_like(sig_pow).uniform_(self.snr_min_db, self.snr_max_db)
         noise_scale = torch.sqrt(
-            data.square().sum()
-            / ((noise.square().sum() + self.eps) * torch.pow(10.0, snr_db / 10.0))
+            sig_pow / ((noise_pow + self.eps) * torch.pow(10.0, snr_db / 10.0))
         )
         return data + noise * noise_scale
