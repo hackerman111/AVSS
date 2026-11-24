@@ -1,24 +1,16 @@
-import torch
 from torch import nn
 
-
-class GLN(nn.Module):
-    def __init__(self, channels, eps=1e-8):
-        super().__init__()
-        self.eps = eps
-        self.beta = nn.Parameter(torch.ones(1, channels, 1))
-        self.gamma = nn.Parameter(torch.zeros(1, channels, 1))
-
-    def forward(self, x):
-        mean = x.mean(dim=(1, 2), keepdims=True)
-        var = x.var(dim=(1, 2), keepdims=True, unbiased=False)
-
-        norm_res = (x - mean) / torch.sqrt(var + self.eps) * self.gamma + self.beta
-
-        return norm_res
+from src.model.dprnn import GlobalLayerNorm
 
 
-class DWCovn(nn.Module):
+class DWConv(nn.Module):
+    """
+    This layer downsamples features in time using a dilated depthwise
+    convolution with stride 2, followed by global layer normalization and PReLU.
+
+    :param channels: number of input and output channels
+    """
+
     def __init__(self, channels):
         super().__init__()
         self.block = nn.Sequential(
@@ -28,11 +20,11 @@ class DWCovn(nn.Module):
                 kernel_size=5,
                 stride=2,
                 dilation=2,
-                padding=2,
+                padding=4,
                 groups=channels,
                 bias=False,
             ),
-            GLN(channels=channels),
+            GlobalLayerNorm(channels),
             nn.PReLU(num_parameters=channels),
         )
 
@@ -40,30 +32,23 @@ class DWCovn(nn.Module):
         return self.block(x)
 
 
-class AudioEncoder(nn.Module):
-    def __init__(self, channel=64, kernel_size=32):
-        super().__init__()
-        self.conv = nn.Conv1d(
-            in_channels=1,
-            out_channels=channel,
-            kernel_size=kernel_size,
-            stride=kernel_size // 4,
-            bias=False,
-        )
-
-    def forward(self, x):
-        return self.conv(x.unsqueeze(1))
-
-
 class TDAnetEncoder(nn.Module):
+    """
+    This encoder collects features at successive temporal resolutions.
+    It returns the input followed by the output of each downsampling layer.
+
+    :param channels: number of channels at each resolution
+    :param depth: number of downsampling layers
+    """
+
     def __init__(self, channels=64, depth=3):
         super().__init__()
 
-        self.layers = nn.ModuleList([DWCovn(channels) for _ in range(depth)])
+        self.layers = nn.ModuleList([DWConv(channels) for _ in range(depth)])
 
     def forward(self, x):
         out = [x]
         for layer in self.layers:
             x = layer(x)
-            out += [x]
+            out.append(x)
         return tuple(out)

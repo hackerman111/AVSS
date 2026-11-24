@@ -1,11 +1,10 @@
-_target_: src.model.avss_model.AVSSModel
-n_filters: 64
-kernel_size: 64
-n_src: 2
-separator:
-  _target_: src.model.tdanet.TDANetSeparator
-  in_channels: ${model.n_filters}
-  n_src: ${model.n_src}
-  channels: 128
-  num_downsamples: 4
-  num_blocks: 8
+_target_: src.model.TDA_architecture.TDAnet.tdanet.TDANet
+encoder_chan: 64
+bottle_chan: 64
+hid_chan: 128
+num_speak: 2
+kern_size: 64
+depth: 4
+heads: 4
+num_rep: 8
+dropout: 0.1

@@ -1,3 +1,5 @@
+from torch.optim.lr_scheduler import ReduceLROnPlateau
+
 from src.metrics.tracker import MetricTracker
 from src.trainer.base_trainer import BaseTrainer
 
@@ -23,7 +25,9 @@ class Trainer(BaseTrainer):
             batch["loss"].backward()
             self._clip_grad_norm()
             self.optimizer.step()
-            if self.lr_scheduler is not None:
+            if self.lr_scheduler is not None and not isinstance(
+                self.lr_scheduler, ReduceLROnPlateau
+            ):
                 self.lr_scheduler.step()
 
         # update metrics for each loss (in case of multiple losses)
@@ -34,6 +38,12 @@ class Trainer(BaseTrainer):
         for met in metric_funcs:
             metrics.update(met.name, met(**batch), n=batch_size)
         return batch
+
+    def _evaluation_epoch(self, epoch, part, dataloader):
+        logs = super()._evaluation_epoch(epoch, part, dataloader)
+        if part == "val" and isinstance(self.lr_scheduler, ReduceLROnPlateau):
+            self.lr_scheduler.step(logs["loss"])
+        return logs
 
     def _log_batch(self, batch_idx, batch, mode="train"):
         self.log_audio(**batch)
