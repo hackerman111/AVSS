@@ -1,0 +1,6 @@
+test:
+  _target_: src.datasets.CustomDirDataset
+  dataset_dir: ${oc.env:AVSS_CUSTOM_DIR,${hydra:runtime.cwd}/custom_dataset}
+  modality: ${modality.name}
+  num_videos: 2
+  instance_transforms: ${transforms.instance_transforms.inference}

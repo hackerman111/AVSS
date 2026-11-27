@@ -1,79 +1,138 @@
-# Automatic Speech Recognition (ASR) with PyTorch
+# Audio-Visual Speech Separation (AVSS)
 
-<p align="center">
-  <a href="#about">About</a> •
-  <a href="#installation">Installation</a> •
-  <a href="#how-to-use">How To Use</a> •
-  <a href="#credits">Credits</a> •
-  <a href="#license">License</a>
-</p>
+PyTorch implementation of audio-visual speech separation for the HSE _Deep Learning in Audio_ course. Given a two-speaker mixture and mouth-crop videos of both speakers, the model separates the mixture into two clean utterances.
 
-## About
+Supported models:
 
-This repository contains a template for solving ASR task with PyTorch. This template branch is a part of the [HSE DLA course](https://github.com/markovka17/dla) ASR homework. Some parts of the code are missing (or do not follow the most optimal design choices...) and students are required to fill these parts themselves (as well as writing their own models, etc.).
+| Model                                                                                                   | Modality     | Config              |
+| ------------------------------------------------------------------------------------------------------- | ------------ | ------------------- |
+| **Dolphin** (final): ResNet18 mouth-crop encoder + multi-scale GLA / Heat Diffusion Attention separator | audio-visual | `dolphin_best_fast` |
+| TDANet                                                                                                  | audio-only   | `tdanet_l4`         |
+| DPRNN                                                                                                   | audio-only   | `baseline`          |
 
-See the task assignment [here](https://github.com/markovka17/dla/tree/2024/hw1_asr).
+## Contents
+
+- [Installation](#installation)
+- [Data format](#data-format)
+- [Training](#training)
+- [Inference](#inference)
+- [Metrics](#metrics)
+- [Results](#results)
+- [Repository structure](#repository-structure)
+- [Credits](#credits)
 
 ## Installation
 
-Follow these steps to install the project:
-
-0. (Optional) Create and activate new environment using [`conda`](https://conda.io/projects/conda/en/latest/user-guide/getting-started.html) or `venv` ([`+pyenv`](https://github.com/pyenv/pyenv)).
-
-   a. `conda` version:
-
-   ```bash
-   # create env
-   conda create -n project_env python=PYTHON_VERSION
-
-   # activate env
-   conda activate project_env
-   ```
-
-   b. `venv` (`+pyenv`) version:
-
-   ```bash
-   # create env
-   ~/.pyenv/versions/PYTHON_VERSION/bin/python3 -m venv project_env
-
-   # alternatively, using default python version
-   python3 -m venv project_env
-
-   # activate env
-   source project_env/bin/activate
-   ```
-
-1. Install all required packages
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-2. Install `pre-commit`:
-   ```bash
-   pre-commit install
-   ```
-
-## How To Use
-
-To train a model, run the following command:
-
 ```bash
-python3 train.py -cn=CONFIG_NAME HYDRA_CONFIG_ARGUMENTS
+conda create -n avss python=3.9
+conda activate avss
+bash install_req.sh
 ```
 
-Where `CONFIG_NAME` is a config from `src/configs` and `HYDRA_CONFIG_ARGUMENTS` are optional arguments.
+`install_req.sh` installs the dependencies (CUDA 12.8 PyTorch builds) and downloads the pretrained visual encoder to `video_encoder_model/resnet18_mstcn_video.pth`. To install only the Python packages: `pip install -r requirements.txt`.
 
-To run inference (evaluate the model or save predictions):
+## Data format
+
+Both training/validation data and custom inference data use this layout:
+
+```text
+NameOfTheDirectoryWithUtterances
+├── audio
+│   ├── mix                                  # mixtures: .wav, .flac or .mp3
+│   │   └── FirstSpeakerID_SecondSpeakerID.wav
+│   ├── s1                                   # ground truth for speaker 1 (optional)
+│   │   └── FirstSpeakerID_SecondSpeakerID.wav
+│   └── s2                                   # ground truth for speaker 2 (optional)
+│       └── FirstSpeakerID_SecondSpeakerID.wav
+└── mouths                                   # mouth crops of all speakers
+    ├── FirstSpeakerID.npz
+    └── SecondSpeakerID.npz
+```
+
+Ground truth is only needed to compute metrics. Mouth crops are looked up by the speaker IDs in the mixture name.
+
+## Training
 
 ```bash
-python3 inference.py HYDRA_CONFIG_ARGUMENTS
+AVSS_DATASET_DIR=/path/to/dla_dataset python3 train.py -cn=dolphin_best_fast
+```
+
+By default the dataset is read from `./dla_dataset`. Any Hydra option can be overridden on the command line, e.g. `dataloader.batch_size=8`. Logging goes to Weights & Biases or Comet ML (see `src/configs/writer`).
+
+## Inference
+
+[`inference.py`](inference.py) applies a model to a dataset and saves the separated utterances. Output file names match the mixture names, so predictions can be paired with the ground truth.
+
+### Custom directory (final model)
+
+Dataset: [`CustomDirDataset`](src/datasets/custom_dir_dataset.py), config [`custom_dir.yaml`](src/configs/datasets/custom_dir.yaml). The path to the data is set with a Hydra option:
+
+```bash
+python3 inference.py \
+  datasets=custom_dir \
+  datasets.test.dataset_dir=/path/to/NameOfTheDirectoryWithUtterances \
+  inferencer.from_pretrained=saved/dolphin-best-stride8-local-hda/model_best.pth \
+  inferencer.save_path=/path/to/output
+```
+
+Result:
+
+```text
+/path/to/output
+├── s1
+│   └── FirstSpeakerID_SecondSpeakerID.wav
+└── s2
+    └── FirstSpeakerID_SecondSpeakerID.wav
+```
+
+If `audio/s1` and `audio/s2` exist in the input directory, metrics are also printed. The data path can alternatively be given through the `AVSS_CUSTOM_DIR` environment variable.
+
+### Other datasets
+
+```bash
+# Validation split: metrics + saved audio
+python3 inference.py datasets=val_eval \
+  datasets.val.dataset_dir=/path/to/dla_dataset \
+  +datasets.val.num_videos=2 \
+  inferencer.from_pretrained=saved/dolphin-best-stride8-local-hda/model_best.pth \
+  inferencer.save_path=/path/to/val_predictions
+
+# Metrics + complexity profiling, no audio saved
+python3 inference.py datasets=val_eval \
+  datasets.val.dataset_dir=/path/to/dla_dataset \
+  +datasets.val.num_videos=2 \
+  inferencer.from_pretrained=saved/dolphin-best-stride8-local-hda/model_best.pth \
+  inferencer.save_predictions=false \
+  inferencer.complexity.enabled=true
+```
+
+## Metrics
+
+[`calc_metrics.py`](calc_metrics.py) computes SI-SNRi, SI-SNR, SDRi, SDR, PESQ and STOI from ground-truth and predicted `s1`/`s2` directories. Utterances are matched by file name.
+
+```bash
+python3 calc_metrics.py \
+  --gt-dir /path/to/NameOfTheDirectoryWithUtterances \
+  --pred-dir /path/to/output
+```
+
+`--gt-dir` must contain `s1/` and `s2/` (or `audio/s1`, `audio/s2`); `--pred-dir` must contain `s1/` and `s2/`. If `mix/` exists next to the ground truth it is used for SI-SNRi/SDRi, otherwise the mixture is `s1 + s2`. Use `--sample-rate` to change the evaluation sample rate (default 16000).
+
+## Repository structure
+
+```text
+train.py, inference.py, calc_metrics.py   entry points
+src/configs/                              Hydra configs (models, datasets, metrics, ...)
+src/datasets/                             AVSSDataset, CustomDirDataset, collate, dataloaders
+src/model/                                Dolphin, TDANet, DPRNN, video encoder
+src/loss/, src/metrics/                   losses and metrics
+src/trainer/                              Trainer and Inferencer
 ```
 
 ## Credits
 
-This repository is based on a [PyTorch Project Template](https://github.com/Blinorot/pytorch_project_template).
+Based on the [PyTorch Project Template](https://github.com/Blinorot/pytorch_project_template).
 
 ## License
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](/LICENSE)
+[MIT](LICENSE)

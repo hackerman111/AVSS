@@ -1,0 +1,9 @@
+defaults:
+  - dolphin
+  - _self_
+
+kernel_size: 32
+stride: 8
+hda_mode: local
+hda_local_kernel: 11
+checkpoint_blocks: false

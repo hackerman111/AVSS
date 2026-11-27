@@ -117,8 +117,15 @@ class DolphinSeparator(nn.Module):
         )
 
     def compile_blocks(self, **kwargs):
-        torch._dynamo.config.recompile_limit = max(
-            torch._dynamo.config.recompile_limit, 32
+        limit_attr = (
+            "recompile_limit"
+            if hasattr(torch._dynamo.config, "recompile_limit")
+            else "cache_size_limit"
+        )
+        setattr(
+            torch._dynamo.config,
+            limit_attr,
+            max(getattr(torch._dynamo.config, limit_attr), 32),
         )
         if not self.checkpoint_blocks:
             for stage in self.encoder_stages:

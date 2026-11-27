@@ -1,4 +1,3 @@
-import torch
 from src.model.dprnn import GlobalLayerNorm
 from torch import nn
 from torch.nn import functional as F
@@ -143,7 +142,11 @@ class TDANet(nn.Module):
         for i in range(self.num_rep):
             if i > 0:
                 x = self.rec_proj(x + x0)
-            x = checkpoint(self.tdablock, x, use_reentrant=False) if use_ckpt else self.tdablock(x)
+            x = (
+                checkpoint(self.tdablock, x, use_reentrant=False)
+                if use_ckpt
+                else self.tdablock(x)
+            )
 
         masks = self.mask_head(x).reshape(
             batch_size, self.num_speak, self.encoder_chan, -1

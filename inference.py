@@ -1,4 +1,5 @@
 import warnings
+from pathlib import Path
 
 import hydra
 import torch
@@ -11,7 +12,6 @@ from src.utils.init_utils import (
     configure_torch_backends,
     set_random_seed,
 )
-from src.utils.io_utils import ROOT_PATH
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
@@ -59,7 +59,9 @@ def main(config):
         config.inferencer.get("save_predictions", True)
         and config.inferencer.get("save_path") is not None
     ):
-        save_path = ROOT_PATH / "data" / "saved" / config.inferencer.save_path
+        save_path = Path(config.inferencer.save_path).expanduser()
+        if not save_path.is_absolute():
+            save_path = Path(hydra.utils.get_original_cwd()) / save_path
         save_path.mkdir(exist_ok=True, parents=True)
 
     inferencer = Inferencer(

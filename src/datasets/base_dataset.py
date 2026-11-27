@@ -65,8 +65,8 @@ class BaseDataset(Dataset):
         if "video" in record:
             video_ref = record["video"]
             if isinstance(video_ref, list):
-                item["video"] = np.stack(
-                    [self._load_video_item(path) for path in video_ref], axis=0
+                item["video"] = self._stack_videos(
+                    [self._load_video_item(path) for path in video_ref]
                 )
             else:
                 item["video"] = self._load_video_item(video_ref)
@@ -112,14 +112,26 @@ class BaseDataset(Dataset):
         return len(self._index)
 
     def load_audio(self, path):
-        audio, sample_rate = sf.read(path, dtype="float32", always_2d=False)
-        if audio.ndim == 1:
-            audio = torch.from_numpy(audio).unsqueeze(0)
-        else:
-            audio = torch.from_numpy(audio[:, 0].copy()).unsqueeze(0)
+        try:
+            audio, sample_rate = sf.read(path, dtype="float32", always_2d=False)
+            if audio.ndim == 1:
+                audio = torch.from_numpy(audio).unsqueeze(0)
+            else:
+                audio = torch.from_numpy(audio[:, 0].copy()).unsqueeze(0)
+        except sf.SoundFileError:
+            audio, sample_rate = torchaudio.load(path)
+            audio = audio[:1].float()
         if sample_rate != self.target_sr:
             audio = torchaudio.functional.resample(audio, sample_rate, self.target_sr)
         return audio
+
+    @staticmethod
+    def _stack_videos(videos):
+        # speakers' mouth crops may differ in frame count; zero-pad to the longest
+        max_frames = max(v.shape[0] for v in videos)
+        return np.stack(
+            [np.pad(v, [(0, max_frames - v.shape[0])] + [(0, 0)] * (v.ndim - 1)) for v in videos]
+        )
 
     @staticmethod
     def load_video(path):
@@ -128,7 +140,8 @@ class BaseDataset(Dataset):
             if os.path.isfile(npy_path):
                 return np.load(npy_path)
             with np.load(path) as data:
-                return data["data"]
+                key = "data" if "data" in data.files else data.files[0]
+                return data[key]
         return np.load(path)
 
     def get_spectrogram(self, audio):

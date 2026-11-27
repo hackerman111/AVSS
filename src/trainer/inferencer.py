@@ -1,6 +1,10 @@
+from pathlib import Path
+
+import soundfile as sf
 import torch
 from tqdm.auto import tqdm
 
+from src.metrics.complexity import profile_complexity
 from src.metrics.tracker import MetricTracker
 from src.trainer.base_trainer import BaseTrainer
 
@@ -64,8 +68,9 @@ class Inferencer(BaseTrainer):
 
         # path definition
 
-        self.save_path = save_path
+        self.save_path = Path(save_path) if save_path is not None else None
         self.output_offset = 0
+        self.sample_rate = self.cfg_trainer.get("sample_rate", 16000)
 
         # define metrics
         self.metrics = metrics
@@ -94,7 +99,33 @@ class Inferencer(BaseTrainer):
         for part, dataloader in self.evaluation_dataloaders.items():
             logs = self._inference_part(part, dataloader)
             part_logs[part] = logs
+        complexity_logs = self._inference_complexity()
+        if complexity_logs:
+            part_logs["complexity"] = complexity_logs
         return part_logs
+
+    def _inference_complexity(self):
+        settings = self.cfg_trainer.get("complexity", {})
+        if not settings.get("enabled", False):
+            return {}
+
+        batch = self._complexity_batch()
+        if batch is None:
+            return {}
+
+        return profile_complexity(
+            self.model,
+            batch,
+            audio_seconds=batch["mix"].shape[-1] / self.sample_rate,
+            checkpoint_path=self.cfg_trainer.get("from_pretrained"),
+            n_warmup=settings.get("n_warmup", 10),
+            n_iters=settings.get("n_iters", 50),
+        )
+
+    def _part_save_dir(self, part):
+        if len(self.evaluation_dataloaders) == 1:
+            return self.save_path
+        return self.save_path / part
 
     def process_batch(self, batch_idx, batch, metrics, part):
         """
@@ -145,30 +176,20 @@ class Inferencer(BaseTrainer):
             "save_predictions", self.save_path is not None
         )
         if save_predictions and self.save_path is not None:
-            save_inputs = self.cfg_trainer.get("save_inputs", False)
-            current_id = self.output_offset
-            estimates_cpu = batch["estimate"].detach().cpu()
-            targets_cpu = (
-                batch["target"].detach().cpu()
-                if save_inputs and "target" in batch
-                else None
-            )
-            mixes_cpu = (
-                batch["mix"].detach().cpu()
-                if save_inputs and "mix" in batch
-                else None
-            )
+            # save s1/<mix name>.wav and s2/<mix name>.wav, cropped to the unpadded length
+            estimates = batch["estimate"].detach().float().cpu()
+            lengths = batch.get("audio_length")
+            speaker_dirs = [self._part_save_dir(part) / f"s{k + 1}" for k in range(2)]
+            for speaker_dir in speaker_dirs:
+                speaker_dir.mkdir(exist_ok=True, parents=True)
 
             for i in range(batch_size):
-                output_id = current_id + i
-                output = {"estimate": estimates_cpu[i]}
-                if targets_cpu is not None:
-                    output["target"] = targets_cpu[i]
-                if mixes_cpu is not None:
-                    output["mix"] = mixes_cpu[i]
-
-                # you can use safetensors or other lib here
-                torch.save(output, self.save_path / part / f"output_{output_id}.pth")
+                length = int(lengths[i]) if lengths is not None else None
+                name = Path(batch["mix_path"][i]).stem + ".wav"
+                for k, speaker_dir in enumerate(speaker_dirs):
+                    sf.write(
+                        speaker_dir / name, estimates[i, k, :length].numpy(), self.sample_rate
+                    )
 
         self.output_offset += batch_size
 
@@ -198,7 +219,7 @@ class Inferencer(BaseTrainer):
             "save_predictions", self.save_path is not None
         )
         if save_predictions and self.save_path is not None:
-            (self.save_path / part).mkdir(exist_ok=True, parents=True)
+            self._part_save_dir(part).mkdir(exist_ok=True, parents=True)
 
         with torch.inference_mode():
             for batch_idx, batch in tqdm(
