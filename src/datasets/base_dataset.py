@@ -61,6 +61,11 @@ class BaseDataset(Dataset):
                 }
             )
 
+        return self._apply_transforms(item)
+
+    def _apply_transforms(self, item):
+        has_s1 = "s1" in item
+
         for name in ("s1", "s2", "mix"):
             if name in item:
                 item[f"{name}_clean"] = item[name].clone()

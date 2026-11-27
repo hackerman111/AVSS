@@ -3,11 +3,16 @@ from torch import nn
 
 from src.model.dprnn.normalization import GlobalLayerNorm
 
+RNN_CLASSES = {"LSTM": nn.LSTM, "GRU": nn.GRU}
+
 
 class _PathRNN(nn.Module):
-    def __init__(self, feat_dim: int, hidden_size: int):
+    def __init__(self, feat_dim: int, hidden_size: int, rnn_type: str = "LSTM"):
         super().__init__()
-        self.rnn = nn.LSTM(
+        assert (
+            rnn_type in RNN_CLASSES
+        ), f"rnn_type must be one of {sorted(RNN_CLASSES)}, got {rnn_type!r}"
+        self.rnn = RNN_CLASSES[rnn_type](
             feat_dim,
             hidden_size,
             num_layers=1,
@@ -22,10 +27,10 @@ class _PathRNN(nn.Module):
 
 
 class DPRNNBlock(nn.Module):
-    def __init__(self, feat_dim: int, hidden_size: int):
+    def __init__(self, feat_dim: int, hidden_size: int, rnn_type: str = "LSTM"):
         super().__init__()
-        self.intra_rnn = _PathRNN(feat_dim, hidden_size)
-        self.inter_rnn = _PathRNN(feat_dim, hidden_size)
+        self.intra_rnn = _PathRNN(feat_dim, hidden_size, rnn_type)
+        self.inter_rnn = _PathRNN(feat_dim, hidden_size, rnn_type)
         self.intra_norm = GlobalLayerNorm(feat_dim)
         self.inter_norm = GlobalLayerNorm(feat_dim)
 

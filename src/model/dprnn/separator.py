@@ -17,6 +17,7 @@ class DPRNNSeparator(nn.Module):
         n_blocks: int = 6,
         n_src: int = 2,
         chunk_size: int = 100,
+        rnn_type: str = "LSTM",
     ):
         super().__init__()
         assert chunk_size % 2 == 0, "chunk_size must be even"
@@ -31,7 +32,7 @@ class DPRNNSeparator(nn.Module):
         self.bottleneck = nn.Conv1d(in_channels, feat_dim, 1)
 
         self.blocks = nn.ModuleList(
-            DPRNNBlock(feat_dim, hidden_size) for _ in range(n_blocks)
+            DPRNNBlock(feat_dim, hidden_size, rnn_type) for _ in range(n_blocks)
         )
 
         self.prelu = nn.PReLU()
