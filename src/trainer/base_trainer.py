@@ -266,7 +266,12 @@ class BaseTrainer:
                     self.writer.add_scalar(f"complexity_{name}", value)
             self.writer.add_table(
                 "complexity",
-                pd.DataFrame({"value": result.values()}, index=list(result)),
+                pd.DataFrame(
+                    {
+                        "metric": list(result),
+                        "value": [str(value) for value in result.values()],
+                    }
+                ),
             )
 
     def _train_epoch(self, epoch):
@@ -313,7 +318,7 @@ class BaseTrainer:
                     )
                 )
                 self.writer.add_scalar(
-                    "learning rate", self.lr_scheduler.get_last_lr()[0]
+                    "learning rate", self.optimizer.param_groups[0]["lr"]
                 )
                 self._log_scalars(self.train_metrics)
                 self._log_batch(batch_idx, batch)
@@ -460,12 +465,32 @@ class BaseTrainer:
         """
         # do batch transforms on device
         transform_type = "train" if self.is_train else "inference"
-        transforms = self.batch_transforms.get(transform_type)
+        transforms = (
+            self.batch_transforms.get(transform_type)
+            if self.batch_transforms is not None
+            else None
+        )
         if transforms is not None:
-            for transform_name in transforms.keys():
-                batch[transform_name] = transforms[transform_name](
-                    batch[transform_name]
-                )
+            for transform_name, transform in transforms.items():
+                if transform_name == "speaker_pair":
+                    if "s1" not in batch or "s2" not in batch:
+                        continue
+                    speakers = transform(torch.stack((batch["s1"], batch["s2"])))
+                    batch["s1"], batch["s2"] = speakers[0], speakers[1]
+                    batch["mix"] = batch["s1"] + batch["s2"]
+                elif transform_name == "joint_audio":
+                    if "s1" not in batch or "s2" not in batch or "mix" not in batch:
+                        continue
+                    audio = transform(
+                        torch.stack((batch["s1"], batch["s2"], batch["mix"]))
+                    )
+                    batch["s1"], batch["s2"], batch["mix"] = (
+                        audio[0],
+                        audio[1],
+                        audio[2],
+                    )
+                elif transform_name in batch:
+                    batch[transform_name] = transform(batch[transform_name])
         return batch
 
     def _clip_grad_norm(self):

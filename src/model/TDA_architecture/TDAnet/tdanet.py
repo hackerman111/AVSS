@@ -1,7 +1,8 @@
+import torch
+from src.model.dprnn import GlobalLayerNorm
 from torch import nn
 from torch.nn import functional as F
-
-from src.model.dprnn import GlobalLayerNorm
+from torch.utils.checkpoint import checkpoint
 
 from .decoder import TDADecoder
 from .encoder import TDAnetEncoder
@@ -9,18 +10,7 @@ from .global_attention import TDAGlobalAttention
 
 
 class TDABlock(nn.Module):
-    """
-    This block projects bottleneck features into the encoder, modulates the
-    features at each scale with global attention, and reconstructs the finest
-    scale with the decoder. A pointwise projection maps the decoder output
-    back to the bottleneck channels before the residual addition.
-
-    :param bottleneck_chan: number of input and output channels
-    :param hid_chan: number of channels inside the block
-    :param depth: number of downsampling and upsampling steps
-    :param heads: number of self-attention heads
-    :param dropout: dropout probability in the transformer
-    """
+    """Encoder, global attention and decoder with a residual connection."""
 
     def __init__(
         self,
@@ -29,6 +19,7 @@ class TDABlock(nn.Module):
         depth: int,
         heads: int,
         dropout: float,
+        trans_layers: int = 1,
     ):
         super().__init__()
         self.proj_n = nn.Sequential(
@@ -38,7 +29,13 @@ class TDABlock(nn.Module):
         )
 
         self.encoder = TDAnetEncoder(hid_chan, depth)
-        self.global_attention = TDAGlobalAttention(hid_chan, heads, dropout)
+        self.global_attention = TDAGlobalAttention(
+            hid_chan,
+            heads,
+            dropout,
+            num_scales=depth + 1,
+            trans_layers=trans_layers,
+        )
 
         self.decoder = TDADecoder(hid_chan, depth)
         self.proj_out = nn.Conv1d(hid_chan, bottleneck_chan, kernel_size=1)
@@ -53,30 +50,11 @@ class TDABlock(nn.Module):
 
 class TDANet(nn.Module):
     """
-    Time-domain speech separation network for batched mono audio.
+    TDANet speech separation (https://openreview.net/pdf?id=fzberKYWKsI).
 
-    The audio encoder projects the mixture into frames, which are normalized
-    and mapped to the bottleneck channels. Each repeat after the first adds
-    the original bottleneck features to the previous output and applies a
-    depthwise pointwise projection before the shared TDA block. The mask head
-    estimates one nonnegative mask per source. A shared transposed convolution
-    decodes each masked embedding, and the waveforms are trimmed to the input
-    length.
-
-    The input is `[batch, 1, time]` or `[batch, time]`. The output is a dict of
-    source waveforms with keys such as `predict1` and shape `[batch, 1, time]`.
-
-    :param encoder_chan: number of audio encoder filters
-    :param bottle_chan: number of bottleneck channels
-    :param hid_chan: number of channels inside the TDA block
-    :param num_speak: number of sources to estimate
-    :param kern_size: audio encoder and decoder kernel size in samples.
-        The stride is one quarter of the kernel size. At 16 kHz, a kernel
-        size of 64 gives a 4 ms window and a 1 ms stride.
-    :param depth: number of downsampling steps per TDA block
-    :param heads: number of self-attention heads
-    :param num_rep: number of applications of the shared TDA block
-    :param dropout: dropout probability in the transformer
+    The same TDA block is applied `num_rep` times. Input is `[B, 1, T]` or
+    `[B, T]`, output is `{"predict1": [B, 1, T], ...}`, one per speaker.
+    With `checkpoint_blocks` the blocks are recomputed in the backward pass.
     """
 
     def __init__(
@@ -89,18 +67,18 @@ class TDANet(nn.Module):
         depth=3,
         heads=4,
         num_rep=4,
+        trans_layers: int = 1,
         dropout=0.1,
+        checkpoint_blocks: bool = False,
     ):
         super().__init__()
-        assert kern_size >= 4 and kern_size % 4 == 0, "kernel_size must be a multiple of 4"
-        assert min(num_speak, num_rep, depth) >= 1, (
-            "num_speak, num_rep and depth must be >= 1"
-        )
 
         self.num_speak = num_speak
         self.encoder_chan = encoder_chan
         self.num_rep = num_rep
+        self.trans_layers = trans_layers
         self.hop = kern_size // 4
+        self.checkpoint_blocks = checkpoint_blocks
 
         self.audio_enc = nn.Conv1d(
             in_channels=1,
@@ -119,14 +97,22 @@ class TDANet(nn.Module):
             depth=depth,
             heads=heads,
             dropout=dropout,
+            trans_layers=trans_layers,
         )
         self.rec_proj = nn.Sequential(
-            nn.Conv1d(bottle_chan, bottle_chan, kernel_size=1, groups=bottle_chan),
-            nn.PReLU(),
+            nn.Conv1d(
+                bottle_chan,
+                bottle_chan,
+                kernel_size=1,
+                groups=bottle_chan,
+                bias=False,
+            ),
+            GlobalLayerNorm(bottle_chan),
+            nn.PReLU(bottle_chan),
         )
 
         self.mask_head = nn.Sequential(
-            nn.PReLU(),
+            nn.PReLU(bottle_chan),
             nn.Conv1d(bottle_chan, num_speak * encoder_chan, kernel_size=1),
             nn.ReLU(),
         )
@@ -134,6 +120,11 @@ class TDANet(nn.Module):
         self.audio_dec = nn.ConvTranspose1d(
             encoder_chan, 1, kern_size, self.hop, padding=kern_size // 2, bias=False
         )
+
+    def compile_blocks(self, **kwargs):
+        self.tdablock.compile(**kwargs)
+        self.rec_proj.compile(**kwargs)
+        return self
 
     def forward(self, mix, **batch):
         if mix.ndim == 2:
@@ -145,11 +136,14 @@ class TDANet(nn.Module):
         batch_size, _, length = mix.shape
         mix = F.pad(mix, (0, (-length) % self.hop))
 
-        embed = self.audio_enc(mix)
+        embed = F.relu(self.audio_enc(mix))
         x0 = self.bottleneck(self.norm(embed))
-        x = self.tdablock(x0)
-        for _ in range(self.num_rep - 1):
-            x = self.tdablock(self.rec_proj(x + x0))
+        use_ckpt = self.checkpoint_blocks and self.training
+        x = x0
+        for i in range(self.num_rep):
+            if i > 0:
+                x = self.rec_proj(x + x0)
+            x = checkpoint(self.tdablock, x, use_reentrant=False) if use_ckpt else self.tdablock(x)
 
         masks = self.mask_head(x).reshape(
             batch_size, self.num_speak, self.encoder_chan, -1

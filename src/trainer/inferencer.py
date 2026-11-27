@@ -121,7 +121,13 @@ class Inferencer(BaseTrainer):
         batch = self.move_batch_to_device(batch)
         batch = self.transform_batch(batch)  # transform batch on device -- faster
 
-        outputs = self.model(**batch)
+        can_amp = (
+            self.cfg_trainer.get("use_amp", True)
+            and torch.device(self.device).type == "cuda"
+            and torch.cuda.get_device_capability(self.device)[0] >= 8
+        )
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=can_amp):
+            outputs = self.model(**batch)
         batch.update(outputs)
         batch = self.prepare_avss_batch(batch)
 
@@ -135,17 +141,32 @@ class Inferencer(BaseTrainer):
                 metrics.update(met.name, met(**batch), n=batch_size)
 
         batch_size = batch["estimate"].shape[0]
-        current_id = self.output_offset
+        save_predictions = self.cfg_trainer.get(
+            "save_predictions", self.save_path is not None
+        )
+        if save_predictions and self.save_path is not None:
+            save_inputs = self.cfg_trainer.get("save_inputs", False)
+            current_id = self.output_offset
+            estimates_cpu = batch["estimate"].detach().cpu()
+            targets_cpu = (
+                batch["target"].detach().cpu()
+                if save_inputs and "target" in batch
+                else None
+            )
+            mixes_cpu = (
+                batch["mix"].detach().cpu()
+                if save_inputs and "mix" in batch
+                else None
+            )
 
-        for i in range(batch_size):
-            output_id = current_id + i
-            output = {"estimate": batch["estimate"][i].detach().cpu()}
-            if "target" in batch:
-                output["target"] = batch["target"][i].detach().cpu()
-            if "mix" in batch:
-                output["mix"] = batch["mix"][i].detach().cpu()
+            for i in range(batch_size):
+                output_id = current_id + i
+                output = {"estimate": estimates_cpu[i]}
+                if targets_cpu is not None:
+                    output["target"] = targets_cpu[i]
+                if mixes_cpu is not None:
+                    output["mix"] = mixes_cpu[i]
 
-            if self.save_path is not None:
                 # you can use safetensors or other lib here
                 torch.save(output, self.save_path / part / f"output_{output_id}.pth")
 
@@ -173,10 +194,13 @@ class Inferencer(BaseTrainer):
             self.evaluation_metrics.reset()
 
         # create Save dir
-        if self.save_path is not None:
+        save_predictions = self.cfg_trainer.get(
+            "save_predictions", self.save_path is not None
+        )
+        if save_predictions and self.save_path is not None:
             (self.save_path / part).mkdir(exist_ok=True, parents=True)
 
-        with torch.no_grad():
+        with torch.inference_mode():
             for batch_idx, batch in tqdm(
                 enumerate(dataloader),
                 desc=part,

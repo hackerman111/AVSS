@@ -1,0 +1,25 @@
+defaults:
+  - /video_encoder@video_encoder: video_encoder
+  - _self_
+
+_target_: src.model.TDA_architecture.Dolphin.dolphin.Dolphin
+encoder_chan: 256
+hid_chan: 128
+v_in_chan: 512
+v_hid_chan: 64
+depth: 4
+enc_gla_blocks: 2
+dec_gla_blocks: 3
+heads: 8
+num_subspaces: 4
+kernel_size: 16
+stride: 4
+sep_kernel_size: 3
+vffn_depth: 4
+vffn_ffn_channels: 128
+dropout: 0.0
+num_speak: 2
+use_aux_head: true
+checkpoint_blocks: false
+hda_mode: dct
+hda_local_kernel: 11

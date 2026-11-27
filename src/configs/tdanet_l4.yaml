@@ -9,14 +9,15 @@ defaults:
   - _self_
 
 model:
-  encoder_chan: 32
+  encoder_chan: 512
   bottle_chan: 128
   hid_chan: 512
-  kern_size: 64
+  kern_size: 32
   depth: 4
   heads: 8
   num_rep: 16
   dropout: 0.1
+  checkpoint_blocks: true
 
 datasets:
   val:
@@ -45,10 +46,11 @@ loss_function:
   _target_: src.loss.SiSNRWrapper
 
 writer:
-  run_name: tdanet-4ms-l4
+  run_name: tdanet-classic-2ms-l4
   mode: disabled
 
 trainer:
+  compile: true
   log_step: 200
   n_epochs: 500
   epoch_len: null

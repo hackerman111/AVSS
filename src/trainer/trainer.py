@@ -16,12 +16,22 @@ class Trainer(BaseTrainer):
         if self.is_train:
             self.optimizer.zero_grad(set_to_none=True)
 
-        can_amp = self.device != "cpu" and str(self.device)[:4] == "cuda"
+        # bf16 autocast only on Ampere+ GPUs
+        can_amp = (
+            self.cfg_trainer.get("use_amp", True)
+            and torch.device(self.device).type == "cuda"
+            and torch.cuda.get_device_capability(self.device)[0] >= 8
+        )
 
+        # the aux output is only needed while the freq-domain loss term is active
+        need_aux = self.is_train and (
+            not hasattr(self.criterion, "lambda_weight")
+            or self.criterion.lambda_weight(self._last_epoch) > 0.0
+        )
         with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=can_amp):
-            outputs = self.model(**batch)
+            outputs = self.model(**batch, return_aux=need_aux)
             batch.update(outputs)
-            all_losses = self.criterion(**batch)
+            all_losses = self.criterion(**batch, epoch=self._last_epoch)
             batch.update(all_losses)
 
         if self.is_train:
@@ -39,10 +49,15 @@ class Trainer(BaseTrainer):
             batch = self.prepare_avss_batch(batch)
             batch_size = batch["target"].shape[0]
             for met in metric_funcs:
-                metrics.update(met.name, met(**batch), n=batch_size)
+                val = (
+                    met.compute_tensor(**batch)
+                    if hasattr(met, "compute_tensor")
+                    else met(**batch)
+                )
+                metrics.update(met.name, val, n=batch_size)
 
         for loss_name in self.config.writer.loss_names:
-            metrics.update(loss_name, batch[loss_name].detach().item())
+            metrics.update(loss_name, batch[loss_name].detach())
 
         return batch
 

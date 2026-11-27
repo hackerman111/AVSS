@@ -25,6 +25,8 @@ loss_function:
 writer:
   run_name: "onebatchtest"
 trainer:
+  compile: false
+  use_amp: false
   log_step: 5
   n_epochs: 50
   epoch_len: 20

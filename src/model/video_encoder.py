@@ -35,8 +35,12 @@ class VideoEncoder(nn.Module):
 
     @torch.no_grad()
     def forward(self, video):
+        if video.ndim == 3 and video.shape[-1] == 512:
+            return video.to(self.frontend3D[0].weight.dtype)
         if video.ndim != 4 or video.shape[-2:] != (96, 96):
-            raise ValueError("Expected mouth crops of shape [B, T, 96, 96]")
+            raise ValueError(
+                "Expected mouth crops of shape [B, T, 96, 96] or embeddings [B, T, 512]"
+            )
 
         batch_size, frames = video.shape[:2]
         video = video[:, None, :, 4:-4, 4:-4].to(self.frontend3D[0].weight.dtype)

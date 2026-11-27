@@ -1,66 +1,26 @@
-import math
-
-import torch
 from torch import nn
 from torch.nn import functional as F
 
 from src.model.dprnn import GlobalLayerNorm
 
-
-class PositionalEncoding(nn.Module):
-    """
-    This layer adds sinusoidal position encodings to features of shape
-    `[batch, time, channels]`.
-
-    :param channels: number of feature channels, which must be even
-    :param max_length: maximum number of time steps
-    """
-
-    def __init__(self, channels: int, max_length=10000):
-        super().__init__()
-
-        assert channels % 2 == 0, "channels must be even"
-        pos = torch.arange(max_length).float().unsqueeze(1)
-        ind = torch.arange(0, channels, 2).float()
-        ang = pos * torch.exp(-math.log(10000.0) * ind / channels)
-
-        pe = torch.zeros(1, max_length, channels)
-        pe[:, :, 0::2] = torch.sin(ang)
-        pe[:, :, 1::2] = torch.cos(ang)
-        self.register_buffer("pe", pe, persistent=False)
-
-    def forward(self, x):
-        length = x.shape[1]
-        assert length <= self.pe.shape[1], "sequence length exceeds max_length"
-        return x + self.pe[:, :length].to(dtype=x.dtype)
+from .utils import dw_conv_norm
 
 
 class TDATransformer(nn.Module):
-    """
-    This block applies multi-head self-attention with sinusoidal position
-    encodings and a convolutional feed-forward network. The feed-forward
-    network uses pointwise projections around a depthwise temporal convolution.
-    Both stages use global layer normalization and residual connections.
-
-    :param channels: number of input and output channels
-    :param heads: number of self-attention heads
-    :param dropout: dropout probability
-    """
+    """Pre-norm self-attention + a conv feed-forward network."""
 
     def __init__(self, channels=64, heads=4, dropout=0.1):
         super().__init__()
 
-        assert heads > 0 and channels % heads == 0, "channels must be divisible by heads"
-        self.pos_enc = PositionalEncoding(channels)
-
+        self.norm_att = GlobalLayerNorm(channels)
         self.attention = nn.MultiheadAttention(
             embed_dim=channels, num_heads=heads, dropout=dropout, batch_first=True
         )
-        self.norm_att = GlobalLayerNorm(channels)
         self.drop_att = nn.Dropout(dropout)
 
         hid = 2 * channels
         self.ffn = nn.Sequential(
+            GlobalLayerNorm(channels),
             nn.Conv1d(channels, hid, kernel_size=1, bias=False),
             GlobalLayerNorm(hid),
             nn.Conv1d(
@@ -69,10 +29,10 @@ class TDATransformer(nn.Module):
                 kernel_size=5,
                 padding=2,
                 groups=hid,
-                bias=True,
+                bias=False,
             ),
             GlobalLayerNorm(hid),
-            nn.ReLU(),
+            nn.PReLU(hid),
             nn.Dropout(dropout),
             nn.Conv1d(
                 in_channels=hid, out_channels=channels, kernel_size=1, bias=False
@@ -82,35 +42,65 @@ class TDATransformer(nn.Module):
         )
 
     def forward(self, x):
-        seq = self.pos_enc(x.transpose(1, 2))
-        attn_out, _ = self.attention(seq, seq, seq, need_weights=False)
-        x = x + self.drop_att(self.norm_att(attn_out.transpose(1, 2)))
+        normed = self.norm_att(x).transpose(1, 2)
+        attn_out, _ = self.attention(normed, normed, normed, need_weights=False)
+        x = x + self.drop_att(attn_out.transpose(1, 2))
         x = x + self.ffn(x)
         return x
 
 
-class TDAGlobalAttention(nn.Module):
-    """
-    This module pools all encoder scales to the lowest temporal resolution and
-    sums them before the transformer. Its output is upsampled to each scale and
-    passed through a sigmoid to gate the corresponding encoder features.
+class _ScaleModulation(nn.Module):
+    """Gate and bias from the global context modulate one encoder scale."""
 
-    :param channels: number of channels at each resolution
-    :param heads: number of self-attention heads
-    :param dropout: dropout probability in the transformer
-    """
-
-    def __init__(self, channels=64, heads=4, dropout=0.1):
+    def __init__(self, channels: int):
         super().__init__()
+        self.rho = nn.Sequential(*dw_conv_norm(channels), nn.Sigmoid())
+        self.tau = nn.Sequential(*dw_conv_norm(channels))
 
-        self.trans = TDATransformer(channels=channels, heads=heads, dropout=dropout)
+    def forward(self, feature, context):
+        gate = self.rho(context)
+        bias = self.tau(context)
+        if context.shape[-1] != feature.shape[-1]:
+            gate = F.interpolate(gate, size=feature.shape[-1], mode="nearest")
+            bias = F.interpolate(bias, size=feature.shape[-1], mode="nearest")
+        return gate * feature + bias
+
+
+class TDAGlobalAttention(nn.Module):
+    """Pools all scales to the coarsest one, runs a transformer, modulates each scale."""
+
+    def __init__(
+        self,
+        channels=64,
+        heads=4,
+        dropout=0.1,
+        num_scales=5,
+        trans_layers: int = 1,
+    ):
+        super().__init__()
+        self.trans = (
+            TDATransformer(channels=channels, heads=heads, dropout=dropout)
+            if trans_layers == 1
+            else nn.Sequential(
+                *[
+                    TDATransformer(channels=channels, heads=heads, dropout=dropout)
+                    for _ in range(trans_layers)
+                ]
+            )
+        )
+        self.scale_modulations = nn.ModuleList(
+            [_ScaleModulation(channels) for _ in range(num_scales)]
+        )
 
     def forward(self, features):
         target_length = features[-1].shape[-1]
-        pooled = sum(F.adaptive_avg_pool1d(feature, target_length) for feature in features)
+        pooled = features[-1]
+        for feature in features[:-1]:
+            if feature.shape[-1] != target_length:
+                feature = F.adaptive_avg_pool1d(feature, target_length)
+            pooled = pooled + feature
         context = self.trans(pooled)
         return tuple(
-            F.interpolate(context, size=feature.shape[-1], mode="nearest").sigmoid()
-            * feature
-            for feature in features
+            mod(feature, context)
+            for mod, feature in zip(self.scale_modulations, features)
         )

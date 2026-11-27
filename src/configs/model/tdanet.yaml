@@ -7,4 +7,5 @@ kern_size: 64
 depth: 4
 heads: 4
 num_rep: 8
+trans_layers: 1
 dropout: 0.1

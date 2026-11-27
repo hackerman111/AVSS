@@ -45,6 +45,22 @@ def set_random_seed(seed):
     os.environ["PYTHONHASHSEED"] = str(seed)
 
 
+def configure_torch_backends(deterministic: bool = False):
+    torch.backends.cudnn.deterministic = deterministic
+    torch.backends.cudnn.benchmark = not deterministic
+    if hasattr(torch, "set_float32_matmul_precision"):
+        torch.set_float32_matmul_precision("high")
+
+
+def compile_model(model):
+    if hasattr(model, "compile_blocks"):
+        return model.compile_blocks()
+    if hasattr(model, "compile"):
+        model.compile()
+        return model
+    return torch.compile(model)
+
+
 # https://github.com/wandb/wandb/blob/main/wandb/sdk/lib/runid.py
 def generate_id(length: int = 8) -> str:
     """
