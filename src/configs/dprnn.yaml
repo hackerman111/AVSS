@@ -17,6 +17,8 @@ lr_scheduler:
 loss_function:
   _target_: src.loss.SiSNRWrapper
 trainer:
+  compile: false
+  use_amp: false
   log_step: 50
   n_epochs: 100
   epoch_len: 1250

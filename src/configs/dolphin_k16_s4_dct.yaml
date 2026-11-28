@@ -1,0 +1,81 @@
+defaults:
+  - modality: avss
+  - model: dolphin
+  - writer: wandb
+  - metrics: avss
+  - datasets: example
+  - dataloader: example
+  - transforms: no_augs
+  - _self_
+
+model:
+  kernel_size: 16
+  stride: 4
+  hda_mode: dct
+  hda_local_kernel: 11
+  checkpoint_blocks: true
+
+datasets:
+  train:
+    limit: 2000
+    shuffle_index: true
+    num_videos: 2
+  val:
+    num_videos: 2
+    limit: 500
+    shuffle_index: true
+
+dataloader:
+  batch_size: 8
+  num_workers: 6
+  pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 2
+
+optimizer:
+  _target_: torch.optim.Adam
+  lr: 1e-3
+  fused: true
+
+lr_scheduler:
+  _target_: torch.optim.lr_scheduler.ReduceLROnPlateau
+  mode: min
+  factor: 0.5
+  patience: 15
+  threshold: 0.0
+
+loss_function:
+  _target_: src.loss.DolphinLoss
+  init_lambda: 0.4
+  decay_start_epoch: 80
+  decay_step: 5
+  decay_factor: 0.8
+  pit: false
+
+writer:
+  run_name: dolphin-k16-s4-dct
+  mode: offline
+
+hydra:
+  run:
+    dir: outputs/${writer.run_name}/${now:%Y-%m-%d}/${now:%H-%M-%S}
+
+trainer:
+  compile: true
+  deterministic: true
+  log_step: 200
+  n_epochs: 30
+  epoch_len: null
+  max_grad_norm: 5
+  device_tensors: ${modality.train_device_tensors}
+  device: cuda
+  resume_from: null
+  override: true
+  monitor: "max val_SI-SNRi"
+  save_period: 5
+  early_stop: 0
+  save_dir: saved
+  seed: 1
+  skip_oom: false
+  complexity:
+    enabled: false

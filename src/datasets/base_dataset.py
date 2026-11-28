@@ -1,3 +1,4 @@
+import os
 import random
 
 import numpy as np
@@ -23,6 +24,8 @@ class BaseDataset(Dataset):
         shuffle_index=False,
         instance_transforms=None,
         use_spectrogram=False,
+        video_embeds_mmap_path=None,
+        video_embeds_index=None,
     ):
         self._assert_index_is_valid(index)
         index = self._filter_records_from_dataset(index, max_audio_length)
@@ -33,6 +36,24 @@ class BaseDataset(Dataset):
         self.target_sr = target_sr
         self.instance_transforms = instance_transforms
         self.use_spectrogram = use_spectrogram
+        self._video_embeds_mmap_path = (
+            str(video_embeds_mmap_path) if video_embeds_mmap_path is not None else None
+        )
+        self._video_embeds_index = video_embeds_index
+        self._video_mmap = None
+
+    def _get_video_mmap(self):
+        if self._video_mmap is None and self._video_embeds_mmap_path is not None:
+            self._video_mmap = np.load(self._video_embeds_mmap_path, mmap_mode="r")
+        return self._video_mmap
+
+    def _load_video_item(self, path):
+        if self._video_embeds_index is not None:
+            stem = os.path.splitext(os.path.basename(path))[0]
+            row = self._video_embeds_index.get(stem)
+            if row is not None:
+                return np.array(self._get_video_mmap()[row], copy=True)
+        return self.load_video(path)
 
     def __getitem__(self, ind):
         record = self._index[ind]
@@ -42,15 +63,16 @@ class BaseDataset(Dataset):
             "mix_path": record["mix"],
         }
         if "video" in record:
-            item["video"] = self.load_video(record["video"])
-            item["video_path"] = record["video"]
+            video_ref = record["video"]
+            if isinstance(video_ref, list):
+                item["video"] = self._stack_videos(
+                    [self._load_video_item(path) for path in video_ref]
+                )
+            else:
+                item["video"] = self._load_video_item(video_ref)
+            item["video_path"] = video_ref
 
         has_s1 = "s1" in record
-        has_s2 = "s2" in record
-        if has_s1 != has_s2:
-            raise ValueError(
-                "Dataset records must contain both 's1' and 's2', or neither"
-            )
         if has_s1:
             item.update(
                 {
@@ -61,9 +83,6 @@ class BaseDataset(Dataset):
                 }
             )
 
-        for name in ("s1", "s2", "mix"):
-            if name in item:
-                item[f"{name}_clean"] = item[name].clone()
         if self.instance_transforms is not None:
             for name, transform in self.instance_transforms.items():
                 if name == "get_spectrogram":
@@ -81,10 +100,7 @@ class BaseDataset(Dataset):
                         torch.stack((item["s1"], item["s2"], item["mix"]))
                     )
                     item["s1"], item["s2"], item["mix"] = audio[0], audio[1], audio[2]
-                elif (
-                    name in ("s1", "s2", "s1_clean", "s2_clean", "video")
-                    and name not in item
-                ):
+                elif name in ("s1", "s2", "video") and name not in item:
                     continue
                 else:
                     item[name] = transform(item[name])
@@ -96,17 +112,37 @@ class BaseDataset(Dataset):
         return len(self._index)
 
     def load_audio(self, path):
-        audio, sample_rate = sf.read(path, dtype="float32", always_2d=True)
-        audio = torch.from_numpy(audio.T.copy())
-        audio = audio[:1]
+        try:
+            audio, sample_rate = sf.read(path, dtype="float32", always_2d=False)
+            if audio.ndim == 1:
+                audio = torch.from_numpy(audio).unsqueeze(0)
+            else:
+                audio = torch.from_numpy(audio[:, 0].copy()).unsqueeze(0)
+        except sf.SoundFileError:
+            audio, sample_rate = torchaudio.load(path)
+            audio = audio[:1].float()
         if sample_rate != self.target_sr:
             audio = torchaudio.functional.resample(audio, sample_rate, self.target_sr)
         return audio
 
     @staticmethod
+    def _stack_videos(videos):
+        # speakers' mouth crops may differ in frame count; zero-pad to the longest
+        max_frames = max(v.shape[0] for v in videos)
+        return np.stack(
+            [np.pad(v, [(0, max_frames - v.shape[0])] + [(0, 0)] * (v.ndim - 1)) for v in videos]
+        )
+
+    @staticmethod
     def load_video(path):
-        with np.load(path) as data:
-            return data["data"]
+        if path.endswith(".npz"):
+            npy_path = path[:-4] + ".npy"
+            if os.path.isfile(npy_path):
+                return np.load(npy_path)
+            with np.load(path) as data:
+                key = "data" if "data" in data.files else data.files[0]
+                return data[key]
+        return np.load(path)
 
     def get_spectrogram(self, audio):
         if self.instance_transforms is None:

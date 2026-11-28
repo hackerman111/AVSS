@@ -1,4 +1,5 @@
 from abc import abstractmethod
+from pathlib import Path
 
 import pandas as pd
 import torch
@@ -43,7 +44,6 @@ class BaseTrainer:
             optimizer (Optimizer): optimizer for the model.
             lr_scheduler (LRScheduler): learning rate scheduler for the
                 optimizer.
-            text_encoder (CTCTextEncoder): text encoder.
             config (DictConfig): experiment config containing training config.
             device (str): device for tensors and model.
             dataloaders (dict[DataLoader]): dataloaders for different
@@ -65,7 +65,6 @@ class BaseTrainer:
 
         self.device = device
         self.skip_oom = skip_oom
-
         self.logger = logger
         self.log_step = config.trainer.get("log_step", 50)
 
@@ -268,7 +267,12 @@ class BaseTrainer:
                     self.writer.add_scalar(f"complexity_{name}", value)
             self.writer.add_table(
                 "complexity",
-                pd.DataFrame({"value": result.values()}, index=list(result)),
+                pd.DataFrame(
+                    {
+                        "metric": list(result),
+                        "value": [str(value) for value in result.values()],
+                    }
+                ),
             )
 
     def _train_epoch(self, epoch):
@@ -298,15 +302,16 @@ class BaseTrainer:
             except torch.cuda.OutOfMemoryError as e:
                 if self.skip_oom:
                     self.logger.warning("OOM on batch. Skipping batch.")
+                    self.optimizer.zero_grad(set_to_none=True)
                     torch.cuda.empty_cache()  # free some memory
+
                     continue
                 else:
                     raise e
 
-            self.train_metrics.update("grad_norm", self._get_grad_norm())
-
             # log current results
             if batch_idx % self.log_step == 0:
+                self.train_metrics.update("grad_norm", self._get_grad_norm())
                 self.writer.set_step((epoch - 1) * self.epoch_len + batch_idx)
                 self.logger.debug(
                     "Train Epoch: {} {} Loss: {:.6f}".format(
@@ -314,7 +319,7 @@ class BaseTrainer:
                     )
                 )
                 self.writer.add_scalar(
-                    "learning rate", self.lr_scheduler.get_last_lr()[0]
+                    "learning rate", self.optimizer.param_groups[0]["lr"]
                 )
                 self._log_scalars(self.train_metrics)
                 self._log_batch(batch_idx, batch)
@@ -326,6 +331,7 @@ class BaseTrainer:
                 break
 
         logs = last_train_metrics
+        del batch
 
         # Run val/test
         for part, dataloader in self.evaluation_dataloaders.items():
@@ -431,7 +437,9 @@ class BaseTrainer:
         """
         for tensor_for_device in self.cfg_trainer.device_tensors:
             if tensor_for_device in batch:
-                batch[tensor_for_device] = batch[tensor_for_device].to(self.device)
+                batch[tensor_for_device] = batch[tensor_for_device].to(
+                    self.device, non_blocking=True
+                )
         return batch
 
     @staticmethod
@@ -458,12 +466,32 @@ class BaseTrainer:
         """
         # do batch transforms on device
         transform_type = "train" if self.is_train else "inference"
-        transforms = self.batch_transforms.get(transform_type)
+        transforms = (
+            self.batch_transforms.get(transform_type)
+            if self.batch_transforms is not None
+            else None
+        )
         if transforms is not None:
-            for transform_name in transforms.keys():
-                batch[transform_name] = transforms[transform_name](
-                    batch[transform_name]
-                )
+            for transform_name, transform in transforms.items():
+                if transform_name == "speaker_pair":
+                    if "s1" not in batch or "s2" not in batch:
+                        continue
+                    speakers = transform(torch.stack((batch["s1"], batch["s2"])))
+                    batch["s1"], batch["s2"] = speakers[0], speakers[1]
+                    batch["mix"] = batch["s1"] + batch["s2"]
+                elif transform_name == "joint_audio":
+                    if "s1" not in batch or "s2" not in batch or "mix" not in batch:
+                        continue
+                    audio = transform(
+                        torch.stack((batch["s1"], batch["s2"], batch["mix"]))
+                    )
+                    batch["s1"], batch["s2"], batch["mix"] = (
+                        audio[0],
+                        audio[1],
+                        audio[2],
+                    )
+                elif transform_name in batch:
+                    batch[transform_name] = transform(batch[transform_name])
         return batch
 
     def _clip_grad_norm(self):
@@ -472,9 +500,10 @@ class BaseTrainer:
         config.trainer.max_grad_norm
         """
         if self.config["trainer"].get("max_grad_norm", None) is not None:
-            clip_grad_norm_(
+            return clip_grad_norm_(
                 self.model.parameters(), self.config["trainer"]["max_grad_norm"]
             )
+        return None
 
     @torch.no_grad()
     def _get_grad_norm(self, norm_type=2):
@@ -592,7 +621,7 @@ class BaseTrainer:
         """
         resume_path = str(resume_path)
         self.logger.info(f"Loading checkpoint: {resume_path} ...")
-        checkpoint = torch.load(resume_path, self.device)
+        checkpoint = torch.load(resume_path, self.device, weights_only=False)
         self.start_epoch = checkpoint["epoch"] + 1
         self.mnt_best = checkpoint["monitor_best"]
 
@@ -622,25 +651,57 @@ class BaseTrainer:
             f"Checkpoint loaded. Resume training from epoch {self.start_epoch}"
         )
 
+    @staticmethod
+    def _resolve_pretrained_path(pretrained_path):
+        """Resolve a local path, hf://<owner>/<repo>/<file>, or http(s):// URL."""
+        path_str = str(pretrained_path)
+        if Path(path_str).is_file():
+            return path_str
+
+        if path_str.startswith("hf://"):
+            parts = path_str[len("hf://") :].split("/", 2)
+            if len(parts) != 3:
+                raise ValueError(f"Expected hf://<owner>/<repo>/<filename>, got {path_str!r}")
+            repo_id = f"{parts[0]}/{parts[1]}"
+            filename = parts[2]
+            try:
+                from huggingface_hub import hf_hub_download
+
+                return hf_hub_download(repo_id=repo_id, filename=filename)
+            except ImportError:
+                path_str = f"https://huggingface.co/{repo_id}/resolve/main/{filename}"
+
+        if path_str.startswith(("http://", "https://")):
+            import urllib.request
+
+            cache_dir = Path.home() / ".cache" / "avss"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            dst = cache_dir / Path(path_str.split("?", 1)[0]).name
+            if not dst.is_file():
+                urllib.request.urlretrieve(path_str, dst)
+            return str(dst)
+
+        return path_str
+
     def _from_pretrained(self, pretrained_path):
         """
         Init model with weights from pretrained pth file.
 
-        Notice that 'pretrained_path' can be any path on the disk. It is not
-        necessary to locate it in the experiment saved dir. The function
-        initializes only the model.
+        Notice that 'pretrained_path' can be any path on the disk, an
+        'hf://<owner>/<repo>/<filename>' reference, or an http(s) URL.
 
         Args:
-            pretrained_path (str): path to the model state dict.
+            pretrained_path (str): path or URL to the model state dict.
         """
-        pretrained_path = str(pretrained_path)
+        resolved_path = self._resolve_pretrained_path(pretrained_path)
+        self.checkpoint_path = resolved_path
         if hasattr(self, "logger"):  # to support both trainer and inferencer
-            self.logger.info(f"Loading model weights from: {pretrained_path} ...")
+            self.logger.info(f"Loading model weights from: {resolved_path} ...")
         else:
-            print(f"Loading model weights from: {pretrained_path} ...")
-        checkpoint = torch.load(pretrained_path, self.device)
+            print(f"Loading model weights from: {resolved_path} ...")
+        checkpoint = torch.load(resolved_path, self.device, weights_only=False)
 
-        if checkpoint.get("state_dict") is not None:
-            self.model.load_state_dict(checkpoint["state_dict"])
-        else:
-            self.model.load_state_dict(checkpoint)
+        state_dict = checkpoint.get("state_dict", checkpoint)
+        # checkpoints saved from a torch.compile'd model have "_orig_mod." in keys
+        state_dict = {k.replace("_orig_mod.", ""): v for k, v in state_dict.items()}
+        self.model.load_state_dict(state_dict)

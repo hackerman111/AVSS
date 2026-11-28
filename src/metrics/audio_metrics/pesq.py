@@ -1,7 +1,6 @@
 from typing import Optional
 
 import torch
-from pesq import BufferTooShortError, NoUtterancesError, PesqError, pesq
 
 from src.metrics.audio_metrics.base import BaseAudioMetric
 
@@ -17,7 +16,11 @@ class PESQMetric(BaseAudioMetric):
         **kwargs,
     ):
         super().__init__(name=name, **kwargs)
+        from pesq import BufferTooShortError, NoUtterancesError, PesqError, pesq
+
         assert fs in (8000, 16000), f"PESQ supports 8 or 16 kHz only, got {fs}"
+        self._pesq = pesq
+        self._pesq_errors = (NoUtterancesError, BufferTooShortError, PesqError, ValueError)
         self.fs = fs
         self.mode = "nb" if fs == 8000 else "wb"
         self.fallback_score = MIN_PESQ[self.mode]
@@ -33,8 +36,8 @@ class PESQMetric(BaseAudioMetric):
 
         try:
             score = float(
-                pesq(self.fs, target.cpu().numpy(), estimate.cpu().numpy(), self.mode)
+                self._pesq(self.fs, target.cpu().numpy(), estimate.cpu().numpy(), self.mode)
             )
-        except (NoUtterancesError, BufferTooShortError, PesqError, ValueError):
+        except self._pesq_errors:
             return self.fallback_score
         return self.fallback_score if score != score else score

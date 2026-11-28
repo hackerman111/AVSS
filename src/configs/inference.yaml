@@ -1,14 +1,26 @@
 defaults:
-  - modality: audio_only
-  - model: ${modality}
+  - modality: avss
+  - model: dolphin_best
   - metrics: avss_eval
-  - datasets: example_eval # we do not want to run inference on training data
+  - datasets: custom_dir
   - dataloader: example
-  - transforms: avss
+  - transforms: no_augs
   - _self_
+
+dataloader:
+  batch_size: 16
+  num_workers: 4
+  pin_memory: true
+
 inferencer:
   device_tensors: ${modality.inference_device_tensors}
   device: auto # device name or "auto"
-  save_path: "example" # any name here, can be a dataset name
+  compile: false
+  deterministic: false
+  save_predictions: true
+  save_path: "saved/predictions" # directory where s1/ and s2/ separated wavs will be saved
+  sample_rate: 16000
   seed: 1
-  from_pretrained: "saved/model_best.pth" # path to the pretrained model
+  from_pretrained: ${oc.env:AVSS_CHECKPOINT,hf://papayka/AVSS/model_best.pth} # local path, hf://owner/repo/file, or URL
+  complexity:
+    enabled: false

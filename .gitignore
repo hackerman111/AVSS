@@ -107,7 +107,11 @@ saved/
 wandb/
 .cometml-runs/
 outputs/
+multirun/
 dla_dataset/
+dataset.tar.zst
+video_encoder_model/
+download_dolphin_checkpoints.sh
 
 # editor, os cache directory
 .vscode/

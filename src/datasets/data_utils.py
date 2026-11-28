@@ -69,14 +69,20 @@ def get_dataloaders(config, device):
         # dataset partition init
         dataset = instantiate(config.datasets[dataset_partition])
 
-        assert config.dataloader.batch_size <= len(dataset), (
-            f"The batch size ({config.dataloader.batch_size}) cannot "
-            f"be larger than the dataset length ({len(dataset)})"
-        )
+        assert len(dataset) > 0, f"Dataset partition '{dataset_partition}' is empty"
+        if dataset_partition == "train":
+            assert config.dataloader.batch_size <= len(dataset), (
+                f"The batch size ({config.dataloader.batch_size}) cannot "
+                f"be larger than the dataset length ({len(dataset)})"
+            )
+            batch_size = config.dataloader.batch_size
+        else:
+            batch_size = min(config.dataloader.batch_size, len(dataset))
 
         partition_dataloader = instantiate(
             config.dataloader,
             dataset=dataset,
+            batch_size=batch_size,
             collate_fn=collate_fn,
             drop_last=(dataset_partition == "train"),
             shuffle=(dataset_partition == "train"),

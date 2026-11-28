@@ -1,0 +1,10 @@
+defaults:
+  - dolphin_k16_s4_dct
+  - _self_
+
+model:
+  kernel_size: 32
+  stride: 8
+
+writer:
+  run_name: dolphin-k32-s8-dct

@@ -166,7 +166,7 @@ class WandBWriter:
             audio (Path | ndarray): audio in the WandB-friendly format.
             sample_rate (int): audio sample rate.
         """
-        audio = audio.detach().cpu().numpy().T
+        audio = audio.detach().float().cpu().numpy().T
         self.wandb.log(
             {
                 self._object_name(audio_name): self.wandb.Audio(

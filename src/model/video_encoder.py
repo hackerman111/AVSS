@@ -20,14 +20,17 @@ class VideoEncoder(nn.Module):
             if isinstance(block, BasicBlock):
                 block.relu = nn.SiLU()
 
-        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-        self.load_state_dict(
-            {
-                name: value
-                for name, value in checkpoint["model_state_dict"].items()
-                if name.startswith(("frontend3D.", "trunk."))
-            }
-        )
+        if checkpoint_path is not None:
+            checkpoint = torch.load(
+                checkpoint_path, map_location="cpu", weights_only=True
+            )
+            self.load_state_dict(
+                {
+                    name: value
+                    for name, value in checkpoint["model_state_dict"].items()
+                    if name.startswith(("frontend3D.", "trunk."))
+                }
+            )
         self.requires_grad_(False).eval()
 
     def train(self, mode=True):
@@ -35,8 +38,12 @@ class VideoEncoder(nn.Module):
 
     @torch.no_grad()
     def forward(self, video):
+        if video.ndim == 3 and video.shape[-1] == 512:
+            return video.to(self.frontend3D[0].weight.dtype)
         if video.ndim != 4 or video.shape[-2:] != (96, 96):
-            raise ValueError("Expected mouth crops of shape [B, T, 96, 96]")
+            raise ValueError(
+                "Expected mouth crops of shape [B, T, 96, 96] or embeddings [B, T, 512]"
+            )
 
         batch_size, frames = video.shape[:2]
         video = video[:, None, :, 4:-4, 4:-4].to(self.frontend3D[0].weight.dtype)

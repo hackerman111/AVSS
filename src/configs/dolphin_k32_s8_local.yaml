@@ -1,0 +1,14 @@
+defaults:
+  - dolphin_k16_s4_dct
+  - _self_
+
+model:
+  kernel_size: 32
+  stride: 8
+  hda_mode: local
+
+writer:
+  run_name: dolphin-k32-s8-local
+
+trainer:
+  override: false

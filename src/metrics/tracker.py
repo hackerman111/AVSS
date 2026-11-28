@@ -1,4 +1,7 @@
+from typing import Union
+
 import pandas as pd
+import torch
 
 
 class MetricTracker:
@@ -16,6 +19,9 @@ class MetricTracker:
                 from each batch.
         """
         self.writer = writer
+        self._keys = tuple(keys)
+        self._totals: dict[str, Union[float, torch.Tensor]] = {}
+        self._counts: dict[str, int] = {}
         self._data = pd.DataFrame(index=keys, columns=["total", "counts", "average"])
         self.reset()
 
@@ -23,23 +29,37 @@ class MetricTracker:
         """
         Reset all metrics after epoch end.
         """
-        for col in self._data.columns:
-            self._data[col].values[:] = 0
+        self._totals = {k: 0.0 for k in self._keys}
+        self._counts = {k: 0 for k in self._keys}
+        self._data.iloc[:, :] = 0
 
     def update(self, key, value, n=1):
         """
-        Update metrics DataFrame with new value.
+        Update metrics accumulator without forcing GPU-CPU sync on tensor inputs.
 
         Args:
             key (str): metric name.
-            value (float): metric value on the batch.
+            value (float | torch.Tensor): metric value on the batch.
             n (int): how many times to count this value.
         """
-        # if self.writer is not None:
-        #     self.writer.add_scalar(key, value)
-        self._data.loc[key, "total"] += value * n
-        self._data.loc[key, "counts"] += n
-        self._data.loc[key, "average"] = self._data.total[key] / self._data.counts[key]
+        val = value.detach() if isinstance(value, torch.Tensor) else float(value)
+        prev = self._totals[key]
+        self._totals[key] = val * n if self._counts[key] == 0 else prev + val * n
+        self._counts[key] += n
+
+    def _materialize_key(self, key: str) -> float:
+        count = self._counts[key]
+        if count == 0:
+            return 0.0
+        total = self._totals[key]
+        if isinstance(total, torch.Tensor):
+            total = float(total.item())
+            self._totals[key] = total
+        avg = total / count
+        self._data.loc[key, "total"] = total
+        self._data.loc[key, "counts"] = count
+        self._data.loc[key, "average"] = avg
+        return avg
 
     def avg(self, key):
         """
@@ -50,7 +70,7 @@ class MetricTracker:
         Returns:
             average_value (float): average value for the metric.
         """
-        return self._data.average[key]
+        return self._materialize_key(key)
 
     def result(self):
         """
@@ -60,7 +80,7 @@ class MetricTracker:
             average_metrics (dict): dict, containing average metrics
                 for each metric name.
         """
-        return dict(self._data.average)
+        return {key: self._materialize_key(key) for key in self._keys}
 
     def keys(self):
         """
