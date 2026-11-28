@@ -1,26 +1,15 @@
-# Audio-Visual Speech Separation (AVSS)
+# Audio-Visual Speech Separation
 
-PyTorch implementation of audio-visual speech separation for the HSE _Deep Learning in Audio_ course. Given a two-speaker mixture and mouth-crop videos of both speakers, the model separates the mixture into two clean utterances.
+Give Dolphin an audio recording of two people speaking at once and a video crop of each speaker’s mouth. It returns one audio track per speaker. We built this project for the HSE _Deep Learning in Audio_ course.
 
-Supported models:
+- **Dolphin** uses audio and mouth crops. It is the default model for training and inference.
+- **DPRNN** separates speakers from audio alone and serves as a baseline.
 
-| Model                                                                                              | Modality     | Config                 |
-| -------------------------------------------------------------------------------------------------- | ------------ | ---------------------- |
-| **Dolphin**: ResNet18 mouth-crop encoder + multi-scale GLA / Heat Diffusion Attention separator     | audio-visual | `dolphin_k32_s8_local` |
-| **DPRNN**                                                                                          | audio-only   | `dprnn`                |
+[Training logs (W&B)](https://forge.coreweave.com/wandb/papayka-hse/AVSS/runs/q61cabp9) · [Dolphin weights on Hugging Face](https://huggingface.co/papayka/AVSS)
 
-## Contents
+## Separate a recording
 
-- [Installation](#installation)
-- [Data format](#data-format)
-- [Training](#training)
-- [Inference](#inference)
-- [Metrics](#metrics)
-- [Results](#results)
-- [Repository structure](#repository-structure)
-- [Credits](#credits)
-
-## Installation
+From the repository root, set up a Python 3.12 environment and install the dependencies:
 
 ```bash
 conda create -n avss python=3.12
@@ -28,122 +17,78 @@ conda activate avss
 bash install_req.sh --inference-only
 ```
 
-`install_req.sh --inference-only` installs the dependencies with the CUDA 12.8 PyTorch build. `inference.py` loads the visual encoder weights from the trained Dolphin checkpoint. To train Dolphin from scratch, run `bash install_req.sh` to also download the pretrained visual encoder to `video_encoder_model/resnet18_mstcn_video.pth`.
+The script installs the CUDA 12.8 build of PyTorch. The trained Dolphin checkpoint already includes the weights for the visual encoder.
 
-## Data format
-
-Custom inference data uses this layout:
+Put your mixtures and mouth crops in a folder like this:
 
 ```text
-NameOfTheDirectoryWithUtterances
-├── audio
-│   ├── mix                                  # mixtures: .wav, .flac or .mp3
-│   │   └── FirstSpeakerID_SecondSpeakerID.wav
-│   ├── s1                                   # ground truth for speaker 1 (optional)
-│   │   └── FirstSpeakerID_SecondSpeakerID.wav
-│   └── s2                                   # ground truth for speaker 2 (optional)
-│       └── FirstSpeakerID_SecondSpeakerID.wav
-└── mouths                                   # mouth crops of all speakers
-    ├── FirstSpeakerID.npz
-    └── SecondSpeakerID.npz
+my_recordings/
+├── audio/
+│   ├── mix/
+│   │   └── alice_bob.wav
+│   ├── s1/
+│   │   └── alice_bob.wav
+│   └── s2/
+│       └── alice_bob.wav
+└── mouths/
+    ├── alice.npz
+    └── bob.npz
 ```
 
-Ground truth is only needed to compute metrics. Mouth crops are looked up by the speaker IDs in the mixture name.
-
-The training and validation dataset adds the split name below `audio/`. For example, validation mixtures are in `audio/val/mix/`, with references in `audio/val/s1/` and `audio/val/s2/`. Mouth crops stay in `mouths/`.
-
-## Training
+The mixture can be WAV, FLAC, or MP3. Use the two speaker IDs in its filename so Dolphin can find their mouth crops. The `s1` and `s2` folders are optional. Include both if you want metrics against clean reference audio.
 
 ```bash
-# Dolphin (default)
+python3 inference.py \
+  datasets=custom_dir \
+  datasets.test.dataset_dir=/path/to/my_recordings \
+  inferencer.save_path=/path/to/output
+```
+
+The example writes `output/s1/alice_bob.wav` and `output/s2/alice_bob.wav`. By default the script loads `model_best.pth` from Hugging Face. To use a local checkpoint, add `inferencer.from_pretrained=/path/to/model_best.pth` or set `AVSS_CHECKPOINT` to that path. You can also set `AVSS_CUSTOM_DIR` in place of `datasets.test.dataset_dir`.
+
+## Evaluate the model
+
+To run inference on the validation split and save its predictions:
+
+```bash
+python3 inference.py datasets=val_eval \
+  datasets.val.dataset_dir=/path/to/dla_dataset \
+  +datasets.val.num_videos=2 \
+  inferencer.save_path=/path/to/val_predictions
+```
+
+The validation loader expects `audio/val/mix/`, `audio/val/s1/`, and `audio/val/s2/` under the dataset root. Mouth crops stay in `mouths/`. Add `+datasets.val.limit=3` for a quick check, or `dataloader.num_workers=0` if your environment restricts multiprocessing.
+
+To print metrics and profile model complexity without writing audio, add `inferencer.save_predictions=false inferencer.complexity.enabled=true`.
+
+To score predictions you already saved, run:
+
+```bash
+python3 calc_metrics.py \
+  --gt-dir /path/to/my_recordings \
+  --pred-dir /path/to/output
+```
+
+The script matches files by name and reports SI-SNRi, SI-SNR, SDRi, SDR, PESQ, and STOI. References can be under `audio/s1/` and `audio/s2/` or directly under `s1/` and `s2/`. If there is a `mix/` directory next to the references, the script uses its recordings for the improvement metrics. Otherwise it reconstructs each mixture as `s1 + s2`. The default sample rate is 16 kHz. Use `--sample-rate` to change it.
+
+## Train a model
+
+For fresh Dolphin training, run `bash install_req.sh` to also download the pretrained visual encoder. The training dataset uses `audio/train/` and `audio/val/`, each with its own `mix/`, `s1/`, and `s2/` folders.
+
+```bash
+# Dolphin
 AVSS_DATASET_DIR=/path/to/dla_dataset python3 train.py
 
 # DPRNN
 AVSS_DATASET_DIR=/path/to/dla_dataset python3 train.py -cn=dprnn
 ```
 
-By default the dataset is read from `./dla_dataset`. Any Hydra option can be overridden on the command line, e.g. `dataloader.batch_size=4`. Dolphin uses W&B in offline mode. DPRNN uses Comet ML.
+If you leave `AVSS_DATASET_DIR` unset, training looks in `./dla_dataset`. The default Dolphin config, `dolphin_k32_s8_local`, uses 2,000 training mixtures and 500 validation mixtures and writes W&B logs offline. DPRNN uses Comet ML. Set `writer.run_name` to start a new run if the default output directory already exists.
 
-The default Dolphin config uses 2,000 training mixtures and 500 validation mixtures. For a new run, set `writer.run_name` if the default output directory already exists.
+## Project files
 
-## Inference
+- [`src/model/`](src/model/) contains Dolphin, DPRNN, and the visual encoder.
+- [`src/configs/`](src/configs/) contains the Hydra configs for training, inference, and datasets.
+- [`src/datasets/`](src/datasets/) contains the data loaders.
 
-[`inference.py`](inference.py) applies a model to a dataset and saves the separated utterances. Output file names match the mixture names, so predictions can be paired with the ground truth.
-
-Run the commands from the repository root. Place the trained Dolphin checkpoint at `saved/dolphin/model_best.pth` or set `inferencer.from_pretrained` to its actual path.
-
-### Custom directory (final model)
-
-Dataset: [`CustomDirDataset`](src/datasets/custom_dir_dataset.py), config [`custom_dir.yaml`](src/configs/datasets/custom_dir.yaml). The path to the data is set with a Hydra option:
-
-```bash
-python3 inference.py \
-  datasets=custom_dir \
-  datasets.test.dataset_dir=/path/to/NameOfTheDirectoryWithUtterances \
-  inferencer.from_pretrained=hf://papayka/AVSS/model_best.pth \
-  inferencer.save_path=/path/to/output
-```
-
-Result:
-
-```text
-/path/to/output
-├── s1
-│   └── FirstSpeakerID_SecondSpeakerID.wav
-└── s2
-    └── FirstSpeakerID_SecondSpeakerID.wav
-```
-
-If `audio/s1` and `audio/s2` exist in the input directory, metrics are also printed. The data path can alternatively be given through the `AVSS_CUSTOM_DIR` environment variable.
-
-### Other datasets
-
-Add `+datasets.val.limit=3` for a quick check on three mixtures. In environments that restrict multiprocessing, add `dataloader.num_workers=0`.
-
-```bash
-# Validation split: metrics + saved audio
-python3 inference.py datasets=val_eval \
-  datasets.val.dataset_dir=/path/to/dla_dataset \
-  +datasets.val.num_videos=2 \
-  inferencer.from_pretrained=hf://papayka/AVSS/model_best.pth \
-  inferencer.save_path=/path/to/val_predictions
-
-# Metrics + complexity profiling, no audio saved
-python3 inference.py datasets=val_eval \
-  datasets.val.dataset_dir=/path/to/dla_dataset \
-  +datasets.val.num_videos=2 \
-  inferencer.from_pretrained=hf://papayka/AVSS/model_best.pth \
-  inferencer.save_predictions=false \
-  inferencer.complexity.enabled=true
-```
-
-## Metrics
-
-[`calc_metrics.py`](calc_metrics.py) computes SI-SNRi, SI-SNR, SDRi, SDR, PESQ and STOI from ground-truth and predicted `s1`/`s2` directories. Utterances are matched by file name.
-
-```bash
-python3 calc_metrics.py \
-  --gt-dir /path/to/NameOfTheDirectoryWithUtterances \
-  --pred-dir /path/to/output
-```
-
-`--gt-dir` must contain `s1/` and `s2/` (or `audio/s1`, `audio/s2`); `--pred-dir` must contain `s1/` and `s2/`. If `mix/` exists next to the ground truth it is used for SI-SNRi/SDRi, otherwise the mixture is `s1 + s2`. Use `--sample-rate` to change the evaluation sample rate (default 16000).
-
-## Repository structure
-
-```text
-train.py, inference.py, calc_metrics.py   entry points
-src/configs/                              Hydra configs (models, datasets, metrics, ...)
-src/datasets/                             AVSSDataset, CustomDirDataset, collate, dataloaders
-src/model/                                Dolphin, DPRNN, video encoder
-src/loss/, src/metrics/                   losses and metrics
-src/trainer/                              Trainer and Inferencer
-```
-
-## Credits
-
-Based on the [PyTorch Project Template](https://github.com/Blinorot/pytorch_project_template).
-
-## License
-
-[MIT](LICENSE)
+Based on the [PyTorch Project Template](https://github.com/Blinorot/pytorch_project_template). Released under the [MIT license](LICENSE).
