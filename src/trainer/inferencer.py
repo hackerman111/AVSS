@@ -117,7 +117,9 @@ class Inferencer(BaseTrainer):
             self.model,
             batch,
             audio_seconds=batch["mix"].shape[-1] / self.sample_rate,
-            checkpoint_path=self.cfg_trainer.get("from_pretrained"),
+            checkpoint_path=getattr(
+                self, "checkpoint_path", self.cfg_trainer.get("from_pretrained")
+            ),
             n_warmup=settings.get("n_warmup", 10),
             n_iters=settings.get("n_iters", 50),
         )
@@ -187,9 +189,11 @@ class Inferencer(BaseTrainer):
                 length = int(lengths[i]) if lengths is not None else None
                 name = Path(batch["mix_path"][i]).stem + ".wav"
                 for k, speaker_dir in enumerate(speaker_dirs):
-                    sf.write(
-                        speaker_dir / name, estimates[i, k, :length].numpy(), self.sample_rate
-                    )
+                    wav = estimates[i, k, :length].numpy()
+                    peak = float(abs(wav).max())
+                    if peak > 1e-8:
+                        wav = wav / peak * 0.95
+                    sf.write(speaker_dir / name, wav, self.sample_rate)
 
         self.output_offset += batch_size
 

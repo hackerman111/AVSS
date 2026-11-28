@@ -21,6 +21,6 @@ inferencer:
   save_path: "saved/predictions" # directory where s1/ and s2/ separated wavs will be saved
   sample_rate: 16000
   seed: 1
-  from_pretrained: "saved/dolphin-best-stride8-local-hda/model_best.pth" # path to the pretrained model
+  from_pretrained: ${oc.env:AVSS_CHECKPOINT,hf://papayka/AVSS/model_best.pth} # local path, hf://owner/repo/file, or URL
   complexity:
     enabled: false

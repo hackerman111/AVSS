@@ -17,7 +17,7 @@ class ChannelLayerNorm(nn.Module):
 
 
 class _VisualScaleModulation(nn.Module):
-    """TDANet-style top-down gate and bias modulation with BatchNorm1d and kernel size 3."""
+    """Top-down gate and bias modulation with BatchNorm1d and kernel size 3."""
 
     def __init__(self, channels: int, kernel_size: int = 3):
         super().__init__()
@@ -56,7 +56,7 @@ class _VisualScaleModulation(nn.Module):
 
 
 class _VisualLocalAttention(nn.Module):
-    """TDANet-style local attention layer with BatchNorm1d for top-down visual decoding."""
+    """Local attention layer with BatchNorm1d for top-down visual decoding."""
 
     def __init__(self, channels: int, kernel_size: int = 3):
         super().__init__()
@@ -79,7 +79,7 @@ class _VisualLocalAttention(nn.Module):
 
 
 class _VisualGlobalTransformer(nn.Module):
-    """Coarse-scale multi-head self-attention + ConvFFN block for the visual TDANet module."""
+    """Coarse-scale multi-head self-attention + ConvFFN block for visual features."""
 
     def __init__(
         self,
@@ -146,7 +146,7 @@ class _VisualGlobalTransformer(nn.Module):
 
 
 class VisualFeatureFusion(nn.Module):
-    """Small TDANet over the lip features, outputs `[B, out_channels, T_v]`."""
+    """Small attention network over lip features, outputs `[B, out_channels, T_v]`."""
 
     def __init__(
         self,

@@ -11,6 +11,7 @@ mix/ next to them is used for the improvement metrics, otherwise mix = s1 + s2.
 import argparse
 from pathlib import Path
 
+import soundfile as sf
 import torch
 import torchaudio
 from tqdm import tqdm
@@ -36,8 +37,12 @@ def list_audio(directory):
 
 
 def load(path, sr):
-    wav, file_sr = torchaudio.load(str(path))
-    wav = wav[0]
+    try:
+        audio, file_sr = sf.read(path, dtype="float32", always_2d=True)
+        wav = torch.from_numpy(audio[:, 0].copy())
+    except sf.SoundFileError:
+        wav, file_sr = torchaudio.load(str(path))
+        wav = wav[0]
     if file_sr != sr:
         wav = torchaudio.functional.resample(wav, file_sr, sr)
     return wav

@@ -1,4 +1,5 @@
 from abc import abstractmethod
+from pathlib import Path
 
 import pandas as pd
 import torch
@@ -650,23 +651,55 @@ class BaseTrainer:
             f"Checkpoint loaded. Resume training from epoch {self.start_epoch}"
         )
 
+    @staticmethod
+    def _resolve_pretrained_path(pretrained_path):
+        """Resolve a local path, hf://<owner>/<repo>/<file>, or http(s):// URL."""
+        path_str = str(pretrained_path)
+        if Path(path_str).is_file():
+            return path_str
+
+        if path_str.startswith("hf://"):
+            parts = path_str[len("hf://") :].split("/", 2)
+            if len(parts) != 3:
+                raise ValueError(f"Expected hf://<owner>/<repo>/<filename>, got {path_str!r}")
+            repo_id = f"{parts[0]}/{parts[1]}"
+            filename = parts[2]
+            try:
+                from huggingface_hub import hf_hub_download
+
+                return hf_hub_download(repo_id=repo_id, filename=filename)
+            except ImportError:
+                path_str = f"https://huggingface.co/{repo_id}/resolve/main/{filename}"
+
+        if path_str.startswith(("http://", "https://")):
+            import urllib.request
+
+            cache_dir = Path.home() / ".cache" / "avss"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            dst = cache_dir / Path(path_str.split("?", 1)[0]).name
+            if not dst.is_file():
+                urllib.request.urlretrieve(path_str, dst)
+            return str(dst)
+
+        return path_str
+
     def _from_pretrained(self, pretrained_path):
         """
         Init model with weights from pretrained pth file.
 
-        Notice that 'pretrained_path' can be any path on the disk. It is not
-        necessary to locate it in the experiment saved dir. The function
-        initializes only the model.
+        Notice that 'pretrained_path' can be any path on the disk, an
+        'hf://<owner>/<repo>/<filename>' reference, or an http(s) URL.
 
         Args:
-            pretrained_path (str): path to the model state dict.
+            pretrained_path (str): path or URL to the model state dict.
         """
-        pretrained_path = str(pretrained_path)
+        resolved_path = self._resolve_pretrained_path(pretrained_path)
+        self.checkpoint_path = resolved_path
         if hasattr(self, "logger"):  # to support both trainer and inferencer
-            self.logger.info(f"Loading model weights from: {pretrained_path} ...")
+            self.logger.info(f"Loading model weights from: {resolved_path} ...")
         else:
-            print(f"Loading model weights from: {pretrained_path} ...")
-        checkpoint = torch.load(pretrained_path, self.device, weights_only=False)
+            print(f"Loading model weights from: {resolved_path} ...")
+        checkpoint = torch.load(resolved_path, self.device, weights_only=False)
 
         state_dict = checkpoint.get("state_dict", checkpoint)
         # checkpoints saved from a torch.compile'd model have "_orig_mod." in keys

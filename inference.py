@@ -41,6 +41,8 @@ def main(config):
     dataloaders, batch_transforms = get_dataloaders(config, device)
 
     # build model architecture, then print to console
+    if config.model.get("video_encoder") is not None:
+        config.model.video_encoder.checkpoint_path = None
     model = instantiate(config.model).to(device)
     if config.inferencer.get("compile", False):
         model = compile_model(model)

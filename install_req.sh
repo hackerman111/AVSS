@@ -8,7 +8,11 @@ pip install torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1 \
   --index-url https://download.pytorch.org/whl/cu128
 pip install -r requirements.txt gdown
 
-mkdir -p video_encoder_model saved dla_dataset
+mkdir -p video_encoder_model saved dla_dataset model
+
+if [[ "${1:-}" == "--inference-only" ]]; then
+  exit 0
+fi
 
 if [[ ! -f "${ENCODER_OUT}" ]]; then
   gdown --fuzzy "${ENCODER_URL}" -O "${ENCODER_OUT}"

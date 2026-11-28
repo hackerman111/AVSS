@@ -1,0 +1,9 @@
+defaults:
+  - dolphin_k16_s4_dct
+  - _self_
+
+model:
+  hda_mode: local
+
+writer:
+  run_name: dolphin-k16-s4-local

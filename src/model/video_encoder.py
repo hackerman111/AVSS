@@ -20,14 +20,17 @@ class VideoEncoder(nn.Module):
             if isinstance(block, BasicBlock):
                 block.relu = nn.SiLU()
 
-        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-        self.load_state_dict(
-            {
-                name: value
-                for name, value in checkpoint["model_state_dict"].items()
-                if name.startswith(("frontend3D.", "trunk."))
-            }
-        )
+        if checkpoint_path is not None:
+            checkpoint = torch.load(
+                checkpoint_path, map_location="cpu", weights_only=True
+            )
+            self.load_state_dict(
+                {
+                    name: value
+                    for name, value in checkpoint["model_state_dict"].items()
+                    if name.startswith(("frontend3D.", "trunk."))
+                }
+            )
         self.requires_grad_(False).eval()
 
     def train(self, mode=True):

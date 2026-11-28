@@ -1,6 +1,6 @@
 defaults:
-  - modality: audio_only
-  - model: tdanet
+  - modality: avss
+  - model: dolphin
   - writer: wandb
   - metrics: avss
   - datasets: example
@@ -9,19 +9,21 @@ defaults:
   - _self_
 
 model:
-  encoder_chan: 512
-  bottle_chan: 128
-  hid_chan: 512
-  kern_size: 32
-  depth: 4
-  heads: 8
-  num_rep: 16
-  dropout: 0.1
+  kernel_size: 16
+  stride: 4
+  hda_mode: dct
+  hda_local_kernel: 11
   checkpoint_blocks: true
 
 datasets:
+  train:
+    limit: 2000
+    shuffle_index: true
+    num_videos: 2
   val:
-    limit: null
+    num_videos: 2
+    limit: 500
+    shuffle_index: true
 
 dataloader:
   batch_size: 8
@@ -39,29 +41,39 @@ lr_scheduler:
   _target_: torch.optim.lr_scheduler.ReduceLROnPlateau
   mode: min
   factor: 0.5
-  patience: 14
+  patience: 15
   threshold: 0.0
 
 loss_function:
-  _target_: src.loss.SiSNRWrapper
+  _target_: src.loss.DolphinLoss
+  init_lambda: 0.4
+  decay_start_epoch: 80
+  decay_step: 5
+  decay_factor: 0.8
+  pit: false
 
 writer:
-  run_name: tdanet-classic-2ms-l4
-  mode: disabled
+  run_name: dolphin-k16-s4-dct
+  mode: offline
+
+hydra:
+  run:
+    dir: outputs/${writer.run_name}/${now:%Y-%m-%d}/${now:%H-%M-%S}
 
 trainer:
   compile: true
+  deterministic: true
   log_step: 200
-  n_epochs: 500
+  n_epochs: 30
   epoch_len: null
   max_grad_norm: 5
   device_tensors: ${modality.train_device_tensors}
   device: cuda
   resume_from: null
-  override: false
-  monitor: "min val_loss"
+  override: true
+  monitor: "max val_SI-SNRi"
   save_period: 5
-  early_stop: 30
+  early_stop: 0
   save_dir: saved
   seed: 1
   skip_oom: false

@@ -2,7 +2,7 @@ defaults:
   - /video_encoder@video_encoder: video_encoder
   - _self_
 
-_target_: src.model.TDA_architecture.Dolphin.dolphin.Dolphin
+_target_: src.model.Dolphin.dolphin.Dolphin
 encoder_chan: 256
 hid_chan: 128
 v_in_chan: 512

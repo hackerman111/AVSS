@@ -16,7 +16,9 @@ from src.utils.init_utils import (
 warnings.filterwarnings("ignore", category=UserWarning)
 
 
-@hydra.main(version_base=None, config_path="src/configs", config_name="baseline")
+@hydra.main(
+    version_base=None, config_path="src/configs", config_name="dolphin_k32_s8_local"
+)
 def main(config):
     """
     Main script for training. Instantiates the model, optimizer, scheduler,
